@@ -1,6 +1,7 @@
 # 🏆 Steam Achievement Hunter / Steam 成就猎人
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Build & Release](https://github.com/Mymumu/Steam-Achievement-Hunter/actions/workflows/release.yml/badge.svg)](https://github.com/Mymumu/Steam-Achievement-Hunter/actions/workflows/release.yml)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](https://github.com/Mymumu/Steam-Achievement-Hunter/releases)
 [![.NET 9](https://img.shields.io/badge/.NET-9.0%20WPF%20%2B%20WebView2-512BD4.svg)](https://dotnet.microsoft.com/)
 
