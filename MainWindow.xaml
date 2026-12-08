@@ -1,0 +1,22 @@
+<Window x:Class="SteamAchievementHunter.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Steam 成就猎人"
+        Icon="Assets/app.ico"
+        Width="1340"
+        Height="870"
+        MinWidth="960"
+        MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="#0B121B">
+    <Grid Background="#0B121B">
+        <wv2:WebView2 x:Name="WebView" DefaultBackgroundColor="#0B121B" />
+        <Border x:Name="SplashOverlay" Background="#0B121B" Visibility="Visible">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock x:Name="SplashTitle" Text="Steam 成就猎人" Foreground="#E6F1FB" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                <TextBlock x:Name="SplashStatus" Text="正在启动界面引擎..." Foreground="#7D98B3" FontSize="13" Margin="0,10,0,0" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

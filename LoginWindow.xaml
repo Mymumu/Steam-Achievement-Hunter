@@ -1,0 +1,24 @@
+<Window x:Class="SteamAchievementHunter.LoginWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="登录 Steam 账号（支持手机扫码）"
+        Icon="Assets/app.ico"
+        Width="560"
+        Height="720"
+        WindowStartupLocation="CenterOwner"
+        Background="#0B121B">
+    <Grid Background="#0B121B">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Border Grid.Row="0" Background="#121D2B" BorderBrush="#22354C" BorderThickness="0,0,0,1" Padding="14,10">
+            <StackPanel>
+                <TextBlock Text="使用 Steam 官方页面安全登录（支持 Steam 手机令牌扫码）" Foreground="#E6F1FB" FontSize="13" FontWeight="SemiBold" />
+                <TextBlock x:Name="StatusText" Text="登录后将自动同步你的全部云端游戏库与成就完成度，凭证仅在本机加密保存。" Foreground="#8AA4BF" FontSize="11.5" Margin="0,3,0,0" />
+            </StackPanel>
+        </Border>
+        <wv2:WebView2 Grid.Row="1" x:Name="LoginWebView" DefaultBackgroundColor="#0B121B" />
+    </Grid>
+</Window>
