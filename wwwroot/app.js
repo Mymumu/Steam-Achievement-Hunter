@@ -67,6 +67,7 @@
 
   // --- Application State ---
   const state = {
+    appVersion: '1.1.0',
     isConnected: false,
     hasCloudAuth: false,
     authMode: 'local',
@@ -79,9 +80,15 @@
     isSyncing: false,
     theme: localStorage.getItem('sah_theme') === 'light' ? 'light' : 'dark',
     cloudBannerDismissed: localStorage.getItem('sah_dismiss_cloud_banner') === '1',
+    dismissedLostSignature: localStorage.getItem('sah_dismissed_lost_sig') || '',
     pendingUninstallRescan: false,
-    activeTab: 'tracker', // tracker | local
+    activeTab: 'tracker', // tracker | local | stats
     returnTab: 'tracker',
+
+    // Scroll memory & last-viewed highlight across Tracker / Local / Stats
+    savedScrollY: { tracker: 0, local: 0, stats: 0, statsTimeline: 0, statsRarest: 0 },
+    lastViewedAppId: 0,
+    lastOpenedFromRecent: false,
 
     // Local Library UI filters
     localFilter: 'all', // all | incomplete | completed | unstarted
@@ -100,7 +107,14 @@
     // Chunked rendering state for smooth large-library scrolling (1000+ games)
     filteredLibraryCache: [],
     renderedLibraryCount: 0,
+
+    // Stats & Yearly Recap UI state
     statsData: null,
+    statsLeftTab: 'perfect', // perfect | recent
+    statsShowcaseTab: 'rarest', // rarest | playtime
+    selectedRecapYear: null,
+    expandedRecapWallYears: new Set(),
+    settingsTab: 'general', // general | help | about
     translatorConfig: null,
 
     // Game Detail UI state
@@ -178,6 +192,33 @@
     }
     if (state.activeTab === 'stats' && state.statsData) {
       renderStatsView(state.statsData);
+    }
+    if (!$('settingsModal').classList.contains('hidden')) {
+      renderSettingsHelpAndAbout();
+    }
+  }
+
+  // WebView2-safe page scroll helpers (handles window / documentElement / body uniformly)
+  function getPageScrollTop() {
+    return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+  }
+
+  function setPageScrollTop(y) {
+    const val = Math.max(0, Number(y) || 0);
+    window.scrollTo({ top: val, behavior: 'instant' });
+    document.documentElement.scrollTop = val;
+    document.body.scrollTop = val;
+  }
+
+  function saveCurrentTabScroll() {
+    if (state.activeTab === 'local') {
+      state.savedScrollY.local = getPageScrollTop();
+    } else if (state.activeTab === 'stats') {
+      state.savedScrollY.stats = getPageScrollTop();
+      state.savedScrollY.statsTimeline = $('statsTimelineList')?.scrollTop || 0;
+      state.savedScrollY.statsRarest = $('statsRarestList')?.scrollTop || 0;
+    } else {
+      state.savedScrollY.tracker = getPageScrollTop();
     }
   }
 
@@ -444,6 +485,11 @@
   }
 
   function applyBootstrapData(data) {
+    if (data.appVersion) {
+      state.appVersion = data.appVersion;
+      const vBadge = $('settingsHeaderVersionBadge');
+      if (vBadge) vBadge.textContent = `v${state.appVersion}`;
+    }
     state.isConnected = !!data.isConnected;
     state.hasCloudAuth = !!data.hasCloudAuth;
     state.authMode = data.authMode || 'local';
@@ -572,7 +618,7 @@
     renderLocalLibraryAll();
   }
 
-  async function showStatsView() {
+  async function showStatsView({ skipReload = false } = {}) {
     state.activeTab = 'stats';
     state.activeGame = null;
     updateNavTabsUi();
@@ -585,7 +631,9 @@
     $('profilePill').classList.toggle('hidden', !signed);
     $('syncBtn').classList.toggle('hidden', !signed);
     $('settingsBtn').classList.remove('hidden');
-    await loadAndRenderStats();
+    if (!skipReload || !state.statsData) {
+      await loadAndRenderStats();
+    }
   }
 
   function showDetailView() {
@@ -690,12 +738,12 @@
   }
 
   // --- Library Rendering ---
-  function renderLibraryAll() {
+  function renderLibraryAll({ ensureAppId = 0 } = {}) {
     renderLostCompletionBanner();
     renderCloudUpgradeBanner();
     renderRecentSpotlight();
     updateFilterCounts();
-    renderLibraryList();
+    renderLibraryList({ ensureAppId });
   }
 
   function renderCloudUpgradeBanner() {
@@ -704,13 +752,26 @@
     bar.classList.toggle('hidden', !shouldShow);
   }
 
+  function getLostCompletionSignature(lostGames) {
+    return lostGames
+      .map((g) => `${g.appId}:${g.totalAchievements}`)
+      .sort()
+      .join('|');
+  }
+
   function renderLostCompletionBanner() {
-    const lost = state.games.filter((g) => g.lostCompletionAlert);
+    const lost = state.games.filter((g) => !g.isIgnored && g.lostCompletionAlert);
     const banner = $('lostCompletionBanner');
     if (lost.length === 0) {
       banner.classList.add('hidden');
       return;
     }
+    const sig = getLostCompletionSignature(lost);
+    if (sig && sig === state.dismissedLostSignature) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.dataset.lostSig = sig;
     banner.classList.remove('hidden');
     const names = lost.slice(0, 3).map(getPrimaryGameTitle).join(isChineseUi() ? '、' : ', ');
     $('lostBannerTitle').textContent = t('banner.lostTitle', { count: lost.length });
@@ -738,12 +799,13 @@
     recentGrid.innerHTML = recentGames.map((g) => {
       const st = getGameStatusInfo(g);
       const pct = Math.min(100, Math.round(g.progressPercentage || 0));
-      const cardCls = g.lostCompletionAlert ? 'is-alert' : (g.isCompleted100 ? 'is-complete' : '');
+      const isLast = state.lastOpenedFromRecent && state.lastViewedAppId === g.appId;
+      const cardCls = `${g.lostCompletionAlert ? 'is-alert' : (g.isCompleted100 ? 'is-complete' : '')} ${isLast ? 'is-last-viewed' : ''}`;
       const achText = t('card.achCountShort', { cur: g.currentAchievements, tot: g.totalAchievements });
       const ptText = formatPlaytime(g.minutesPlayed, true);
       const cover = g.headerImage || getSteamHeaderFallback(g.appId);
       return `
-        <div class="recent-card ${cardCls}" data-open-game="${g.appId}" data-ctx-appid="${g.appId}">
+        <div class="recent-card ${cardCls}" data-open-game="${g.appId}" data-open-from="recent" data-ctx-appid="${g.appId}">
           <img class="recent-cover" src="${esc(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
           <div class="recent-info">
             <div class="recent-title" title="${esc(getPrimaryGameTitle(g))}">${esc(getPrimaryGameTitle(g))}</div>
@@ -870,7 +932,9 @@
     const st = getGameStatusInfo(g);
     const pct = Math.min(100, Math.round(g.progressPercentage || 0));
     const subTitle = getSecondaryGameTitle(g);
-    const cardCls = `${g.lostCompletionAlert ? 'is-alert' : (g.isCompleted100 ? 'is-complete' : '')} ${g.isIgnored ? 'is-ignored' : ''}`;
+    const isLast = !state.lastOpenedFromRecent && state.lastViewedAppId === g.appId;
+    const cardCls = `${g.lostCompletionAlert ? 'is-alert' : (g.isCompleted100 ? 'is-complete' : '')} ${g.isIgnored ? 'is-ignored' : ''} ${isLast ? 'is-last-viewed' : ''}`;
+    const lastBadgeHtml = isLast ? `<span class="last-viewed-tag">${esc(t('badge.lastViewed'))}</span>` : '';
     const achStr = g.totalAchievements > 0
       ? t('card.achCount', { cur: g.currentAchievements, tot: g.totalAchievements })
       : t('badge.noAch');
@@ -902,10 +966,13 @@
         </div>
         <div class="game-card-body">
           <div>
-            <div class="game-title" title="${esc(getPrimaryGameTitle(g))}">${esc(getPrimaryGameTitle(g))}</div>
+            <div class="game-title-row">
+              <div class="game-title" title="${esc(getPrimaryGameTitle(g))}">${esc(getPrimaryGameTitle(g))}</div>
+              ${lastBadgeHtml}
+            </div>
             ${subTitle ? `<div class="game-en-sub" title="${esc(subTitle)}">${esc(subTitle)}</div>` : ''}
           </div>
-          <div style="display:flex;flex-direction:column;gap:5px;">
+          <div class="game-card-progress-wrap">
             <div class="game-progress-row">
               <span>${esc(achStr)}</span>
               <span><strong>${pct}%</strong></span>
@@ -952,7 +1019,7 @@
     `;
   }
 
-  function appendNextLibraryChunk() {
+  function appendNextLibraryChunk(chunkSize = LIBRARY_CHUNK_SIZE) {
     const container = $('gamesContainer');
     const sentinel = $('libraryScrollSentinel');
     const total = state.filteredLibraryCache.length;
@@ -963,7 +1030,7 @@
 
     const slice = state.filteredLibraryCache.slice(
       state.renderedLibraryCount,
-      state.renderedLibraryCount + LIBRARY_CHUNK_SIZE
+      state.renderedLibraryCount + chunkSize
     );
     const html = state.viewMode === 'grid'
       ? slice.map(renderGameCardHtml).join('')
@@ -994,7 +1061,7 @@
     libraryObserver.observe(sentinel);
   }
 
-  function renderLibraryList() {
+  function renderLibraryList({ ensureAppId = 0 } = {}) {
     const games = getFilteredGames();
     const container = $('gamesContainer');
     const empty = $('gamesEmptyState');
@@ -1015,7 +1082,73 @@
     empty.classList.add('hidden');
     container.className = state.viewMode === 'grid' ? 'games-grid' : 'games-list';
     ensureLibraryObserver();
-    appendNextLibraryChunk();
+
+    let initialCount = LIBRARY_CHUNK_SIZE;
+    if (ensureAppId) {
+      const idx = games.findIndex((g) => g.appId === ensureAppId);
+      if (idx >= initialCount) {
+        initialCount = Math.min(games.length, idx + LIBRARY_CHUNK_SIZE);
+      }
+    }
+    appendNextLibraryChunk(initialCount);
+  }
+
+  function highlightAndRestoreCard(containerEl, attrName, targetVal, savedScroll) {
+    requestAnimationFrame(() => {
+      setPageScrollTop(savedScroll);
+      if (!containerEl || !targetVal) return;
+      const targetStr = String(targetVal);
+      let targetEl = null;
+      for (const el of containerEl.querySelectorAll(`[${attrName}]`)) {
+        if (el.getAttribute(attrName) === targetStr) {
+          targetEl = el;
+          break;
+        }
+      }
+      if (!targetEl) return;
+
+      const rect = targetEl.getBoundingClientRect();
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      if (rect.bottom < 80 || rect.top > vh - 40) {
+        targetEl.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+      targetEl.classList.remove('focus-arrive');
+      void targetEl.offsetWidth;
+      targetEl.classList.add('focus-arrive');
+    });
+  }
+
+  function returnFromDetailView() {
+    if (state.returnTab === 'local') {
+      showLocalGamesView();
+      highlightAndRestoreCard($('localGamesGrid'), 'data-ctx-appid', state.lastViewedAppId, state.savedScrollY.local);
+    } else if (state.returnTab === 'stats') {
+      const savedY = state.savedScrollY.stats || 0;
+      const savedTl = state.savedScrollY.statsTimeline || 0;
+      const savedRl = state.savedScrollY.statsRarest || 0;
+      showStatsView({ skipReload: true });
+      const applyStatsScroll = () => {
+        setPageScrollTop(savedY);
+        const tl = $('statsTimelineList');
+        const rl = $('statsRarestList');
+        if (tl) tl.scrollTop = savedTl;
+        if (rl) rl.scrollTop = savedRl;
+      };
+      applyStatsScroll();
+      requestAnimationFrame(() => {
+        applyStatsScroll();
+        requestAnimationFrame(applyStatsScroll);
+      });
+    } else {
+      showLibraryView();
+      renderLibraryAll({ ensureAppId: state.lastOpenedFromRecent ? 0 : state.lastViewedAppId });
+      highlightAndRestoreCard(
+        state.lastOpenedFromRecent ? $('recentGrid') : $('gamesContainer'),
+        'data-open-game',
+        state.lastViewedAppId,
+        state.savedScrollY.tracker
+      );
+    }
   }
 
   // --- Local Installed Games Library Rendering ---
@@ -1127,7 +1260,8 @@
       const titlePrimary = game ? getPrimaryGameTitle(game) : loc.displayName;
       const titleSub = game ? getSecondaryGameTitle(game) : `AppID: ${loc.appId}`;
       const cover = (game && game.headerImage) ? game.headerImage : (loc.localCoverUrl || getSteamHeaderFallback(loc.appId));
-      const cardCls = game?.lostCompletionAlert ? 'is-alert' : (isComplete ? 'is-complete' : '');
+      const isLastLocal = state.lastViewedAppId === loc.appId;
+      const cardCls = `${game?.lostCompletionAlert ? 'is-alert' : (isComplete ? 'is-complete' : '')} ${isLastLocal ? 'is-last-viewed' : ''}`;
 
       let badgeHtml = `<span class="status-badge badge-incomplete">${esc(t('badge.unstarted'))}</span>`;
       let progressHtml = `<div class="game-progress-row"><span>${esc(state.isConnected ? t('local.noProgressConnected') : t('local.noProgressGuest'))}</span><span>--</span></div>`;
@@ -1159,6 +1293,7 @@
               ${titleSub ? `<div class="local-card-sub" title="${esc(titleSub)}">${esc(titleSub)}</div>` : ''}
               <div class="local-card-tags">
                 ${badgeHtml}
+                ${isLastLocal ? `<span class="last-viewed-tag">${esc(t('badge.lastViewed'))}</span>` : ''}
                 ${loc.driveLetter ? `<span class="platform-tag">💾 ${esc(loc.driveLetter)}${sizeStr ? ` · ${esc(sizeStr)}` : ''}</span>` : ''}
                 ${game && game.minutesPlayed != null ? `<span class="platform-tag">⏱️ ${esc(formatPlaytime(game.minutesPlayed, true))}</span>` : ''}
                 ${lastPlayed ? `<span class="platform-tag">${esc(formatRelativeTime(lastPlayed))}</span>` : ''}
@@ -1182,7 +1317,7 @@
   }
 
   // --- Game Detail & Bilingual Achievements ---
-  async function openGameDetail(appId, forceRefresh = false, fallbackLocal = null) {
+  async function openGameDetail(appId, forceRefresh = false, fallbackLocal = null, openedFromRecent = false) {
     const id = Number(appId);
     if (!id) return;
 
@@ -1207,7 +1342,10 @@
     if (!game) return;
 
     if (!forceRefresh) {
+      saveCurrentTabScroll();
       state.returnTab = state.activeTab;
+      state.lastViewedAppId = id;
+      state.lastOpenedFromRecent = !!openedFromRecent;
     }
     state.activeGame = game;
     state.activeAchievements = [];
@@ -1342,7 +1480,23 @@
     if (uninstallBtn) uninstallBtn.classList.toggle('hidden', !installedMatch);
   }
 
-  // --- Stats Dashboard & Unlock Timeline ---
+  function formatShortDate(iso) {
+    if (!iso || iso.startsWith('0001-')) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime()) || d.getFullYear() < 1990) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}/${m}/${day}`;
+  }
+
+  function formatMonthName(m, zh) {
+    if (!m || m < 1 || m > 12) return '--';
+    if (zh) return `${m} 月`;
+    return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1];
+  }
+
+  // --- Stats Dashboard, 100% Trophy Hall & Yearly Recaps ---
   async function loadAndRenderStats() {
     try {
       const data = await invokeHost('getStatsOverview');
@@ -1355,12 +1509,32 @@
 
   function renderStatsView(s) {
     if (!s) return;
+    const zh = isChineseUi();
     const totalHrs = Math.round((s.totalMinutesPlayed || 0) / 60).toLocaleString();
+
+    const hydrateBtn = $('hydrateMissingStatsBtn');
+    if (hydrateBtn) {
+      const missing = s.uncachedPlayedGamesCount || 0;
+      hydrateBtn.classList.toggle('hidden', missing <= 0);
+      hydrateBtn.textContent = zh
+        ? `⚡ 补齐未缓存明细 (${missing})`
+        : `⚡ Cache Missing Details (${missing})`;
+    }
+
+    const perfectCount = Number(s.perfectGames || 0);
+    const nextMs = Number(s.nextPerfectMilestone || 0);
+    const toNext = Math.max(0, nextMs - perfectCount);
+    const perfectSub = nextMs > perfectCount
+      ? (zh
+        ? `资料有效 ${s.eligiblePerfectGames || 0} · 受限 ${s.profileLimitedPerfectGames || 0} · 距 ${nextMs} 差 ${toNext} 款`
+        : `${s.eligiblePerfectGames || 0} eligible · ${s.profileLimitedPerfectGames || 0} limited · ${toNext} to ${nextMs}`)
+      : t('stats.kpiPerfectSub', { eligible: s.eligiblePerfectGames || 0, limited: s.profileLimitedPerfectGames || 0 });
+
     $('statsKpiGrid').innerHTML = `
       <div class="kpi-card">
         <div class="kpi-label">${esc(t('stats.kpiPerfect'))}</div>
-        <div class="kpi-value gold">🏆 ${s.perfectGames || 0}</div>
-        <div class="kpi-sub">${esc(t('stats.kpiPerfectSub', { eligible: s.eligiblePerfectGames || 0, limited: s.profileLimitedPerfectGames || 0 }))}</div>
+        <div class="kpi-value gold">🏆 ${perfectCount.toLocaleString()}</div>
+        <div class="kpi-sub">${esc(perfectSub)}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">${esc(t('stats.kpiUnlocked'))}</div>
@@ -1384,51 +1558,694 @@
     const maxCount = Math.max(1, ...months.map((m) => m.count || 0));
     $('statsMonthlyChart').innerHTML = months.map((m) => {
       const pct = m.count > 0 ? Math.max(6, Math.round((m.count / maxCount) * 100)) : 0;
-      const shortLabel = (m.monthKey || '').slice(5);
+      const shortLabel = (m.monthKey || '').slice(2);
       return `
         <div class="month-col" title="${esc(m.monthKey)}: ${m.count}">
           <span class="month-count">${m.count > 0 ? m.count : ''}</span>
           <div class="month-bar-wrap">
-            <div class="month-bar-fill" style="height:${pct}%"></div>
+            <div class="month-bar-fill" style="height:${m.count > 0 ? pct : 2}%;opacity:${m.count > 0 ? 1 : 0.25}"></div>
           </div>
           <span class="month-label">${esc(shortLabel)}</span>
         </div>
       `;
     }).join('');
 
-    const renderAchList = (items, emptyKey, emphasizeRarity = false) => {
-      if (!items || items.length === 0) {
-        return `<div class="empty-state" style="padding:26px 12px;"><p>${esc(t(emptyKey))}</p></div>`;
+    renderStatsLeftPanel(s);
+    renderStatsRightPanel(s);
+    renderYearlyRecapSection(s);
+  }
+
+  function renderStatsLeftPanel(s) {
+    if (!s) return;
+    const zh = isChineseUi();
+    const tab = state.statsLeftTab || 'perfect';
+    document.querySelectorAll('#statsLeftToggle .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-left-tab') === tab);
+    });
+
+    const heading = $('statsLeftHeading');
+    const hint = $('statsPerfectCountHint');
+    const container = $('statsTimelineList');
+
+    if (tab === 'perfect') {
+      const completed = Array.isArray(s.completedTimeline) ? s.completedTimeline : [];
+      if (heading) heading.textContent = t('stats.perfectTitle');
+      if (hint) hint.textContent = zh ? `共 ${completed.length} 款` : `${completed.length} total`;
+      if (completed.length === 0) {
+        container.innerHTML = `<div class="empty-state" style="padding:26px 12px;"><p>${zh ? '暂无 100% 全成就游戏。' : 'No 100% Perfect games yet.'}</p></div>`;
+        return;
       }
-      return items.map((item) => {
-        const gameName = isChineseUi()
-          ? (item.gameNameZh || item.gameNameEn || `App ${item.appId}`)
-          : (item.gameNameEn || item.gameNameZh || `App ${item.appId}`);
-        const achName = isChineseUi()
-          ? (item.achNameZh || item.achNameEn || item.apiName)
-          : (item.achNameEn || item.achNameZh || item.apiName);
-        const rarityHtml = item.rarityPercentage > 0
-          ? `<span class="status-badge ${item.rarityPercentage < 10 ? 'badge-rare' : 'badge-incomplete'}">${item.rarityPercentage < 10 ? '💎' : '📊'} ${item.rarityPercentage.toFixed(1)}%</span>`
-          : '';
+      container.innerHTML = completed.map((g) => {
+        const gTitle = zh ? (g.nameZh || g.nameEn || `App ${g.appId}`) : (g.nameEn || g.nameZh || `App ${g.appId}`);
+        const dateStr = formatShortDate(g.completedAtUtc) || (zh ? '未知日期' : 'Unknown');
+        const ptStr = formatPlaytime(g.minutesPlayed, true);
         return `
-          <div class="timeline-row" data-stats-open="${item.appId}">
-            <img class="timeline-icon" src="${esc(item.iconUrl || item.gameHeaderImage || 'app-icon.png')}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+          <div class="timeline-row" data-stats-open="${g.appId}">
+            <img class="timeline-icon" style="width:74px;height:36px;" src="${esc(g.headerImage || getSteamHeaderFallback(g.appId))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
             <div class="timeline-info">
-              <div class="timeline-ach" title="${esc(achName)}">${esc(achName)}</div>
-              <div class="timeline-game" title="${esc(gameName)}">${esc(gameName)}</div>
+              <div class="timeline-ach" title="${esc(gTitle)}">${esc(gTitle)}</div>
+              <div class="timeline-sub-meta">
+                <span>${g.totalAchievements || 0} ${esc(t('detail.achLabel'))}</span>
+                ${ptStr ? `<span>· ⏱️ ${esc(ptStr)}</span>` : ''}
+                ${g.isProfileLimited ? `<span class="platform-tag">${esc(t('badge.profileLimited'))}</span>` : ''}
+              </div>
             </div>
             <div class="timeline-right">
-              ${emphasizeRarity ? rarityHtml : ''}
-              ${item.timeUnlockedUtc ? `<span class="timeline-time">${esc(formatDateTime(item.timeUnlockedUtc))}</span>` : ''}
-              ${!emphasizeRarity && rarityHtml ? rarityHtml : ''}
+              <span class="perfect-pill">★ 100%</span>
+              <span class="timeline-time">${esc(dateStr)}</span>
             </div>
           </div>
         `;
       }).join('');
+      return;
+    }
+
+    const recent = Array.isArray(s.recentUnlocks) ? s.recentUnlocks : [];
+    if (heading) heading.textContent = t('stats.timelineTitle');
+    if (hint) hint.textContent = zh ? `最近 ${recent.length} 条` : `Latest ${recent.length}`;
+    if (recent.length === 0) {
+      container.innerHTML = `<div class="empty-state" style="padding:26px 12px;"><p>${esc(t('stats.timelineEmpty'))}</p></div>`;
+      return;
+    }
+    container.innerHTML = recent.map((item) => {
+      const gameName = zh ? (item.gameNameZh || item.gameNameEn || `App ${item.appId}`) : (item.gameNameEn || item.gameNameZh || `App ${item.appId}`);
+      const achName = zh ? (item.achNameZh || item.achNameEn || item.apiName) : (item.achNameEn || item.achNameZh || item.apiName);
+      const rarityHtml = item.rarityPercentage > 0
+        ? `<span class="status-badge ${item.rarityPercentage < 10 ? 'badge-rare' : 'badge-incomplete'}">${item.rarityPercentage < 10 ? '💎' : '📊'} ${item.rarityPercentage.toFixed(1)}%</span>`
+        : '';
+      return `
+        <div class="timeline-row" data-stats-open="${item.appId}">
+          <img class="timeline-icon" src="${esc(item.iconUrl || item.gameHeaderImage || 'app-icon.png')}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+          <div class="timeline-info">
+            <div class="timeline-ach" title="${esc(achName)}">${esc(achName)}</div>
+            <div class="timeline-game" title="${esc(gameName)}">${esc(gameName)}</div>
+          </div>
+          <div class="timeline-right">
+            ${item.timeUnlockedUtc ? `<span class="timeline-time">${esc(formatDateTime(item.timeUnlockedUtc))}</span>` : ''}
+            ${rarityHtml}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderStatsRightPanel(s) {
+    if (!s) return;
+    const zh = isChineseUi();
+    const tab = state.statsShowcaseTab || 'rarest';
+    document.querySelectorAll('#statsShowcaseToggle .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-showcase') === tab);
+    });
+    const heading = $('statsShowcaseHeading');
+    if (heading) heading.textContent = tab === 'playtime' ? t('stats.topPlayedTitle') : t('stats.rarestTitle');
+
+    const container = $('statsRarestList');
+    if (tab === 'playtime') {
+      const topPlayed = Array.isArray(s.topPlayedAllTime) ? s.topPlayedAllTime : [];
+      if (topPlayed.length === 0) {
+        container.innerHTML = `<div class="empty-state" style="padding:26px 12px;"><p>${zh ? '暂无游玩时长数据。' : 'No playtime data yet.'}</p></div>`;
+        return;
+      }
+      const maxMins = Math.max(1, topPlayed[0].minutesPlayed || 1);
+      container.innerHTML = topPlayed.map((g, idx) => {
+        const gTitle = zh ? (g.nameZh || g.nameEn || `App ${g.appId}`) : (g.nameEn || g.nameZh || `App ${g.appId}`);
+        const pct = Math.max(4, Math.round(((g.minutesPlayed || 0) / maxMins) * 100));
+        return `
+          <div class="timeline-row" data-stats-open="${g.appId}">
+            <img class="timeline-icon" style="width:74px;height:36px;" src="${esc(g.headerImage || getSteamHeaderFallback(g.appId))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+            <div class="timeline-info">
+              <div class="timeline-ach">#${idx + 1} ${esc(gTitle)}</div>
+              <div class="playtime-bar-mini"><div class="playtime-bar-mini-fill" style="width:${pct}%"></div></div>
+            </div>
+            <div class="timeline-right">
+              <span style="font-size:12.5px;font-weight:700;color:var(--steam-cyan);">⏱️ ${esc(formatPlaytime(g.minutesPlayed, false))}</span>
+              <span class="timeline-time">${g.isCompleted100 ? '★ 100%' : `${Math.round(g.progressPercentage || 0)}%`}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+      return;
+    }
+
+    const rarest = Array.isArray(s.rarestUnlocks) ? s.rarestUnlocks : [];
+    if (rarest.length === 0) {
+      container.innerHTML = `<div class="empty-state" style="padding:26px 12px;"><p>${esc(t('stats.rarestEmpty'))}</p></div>`;
+      return;
+    }
+    container.innerHTML = rarest.map((item) => {
+      const gameName = zh ? (item.gameNameZh || item.gameNameEn || `App ${item.appId}`) : (item.gameNameEn || item.gameNameZh || `App ${item.appId}`);
+      const achName = zh ? (item.achNameZh || item.achNameEn || item.apiName) : (item.achNameEn || item.achNameZh || item.apiName);
+      return `
+        <div class="timeline-row" data-stats-open="${item.appId}">
+          <img class="timeline-icon" src="${esc(item.iconUrl || item.gameHeaderImage || 'app-icon.png')}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+          <div class="timeline-info">
+            <div class="timeline-ach" title="${esc(achName)}">${esc(achName)}</div>
+            <div class="timeline-game" title="${esc(gameName)}">${esc(gameName)}</div>
+          </div>
+          <div class="timeline-right">
+            <span class="status-badge ${item.rarityPercentage < 10 ? 'badge-rare' : 'badge-incomplete'}">${item.rarityPercentage < 10 ? '💎' : '📊'} ${item.rarityPercentage.toFixed(1)}%</span>
+            ${item.timeUnlockedUtc ? `<span class="timeline-time">${esc(formatShortDate(item.timeUnlockedUtc))}</span>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderYearlyRecapSection(s) {
+    const zh = isChineseUi();
+    const recaps = Array.isArray(s?.yearlyRecaps) ? s.yearlyRecaps : [];
+    const pillsEl = $('yearlyPills');
+    const bodyEl = $('yearlyRecapBody');
+    const exportBtn = $('exportYearPngBtn');
+    if (!pillsEl || !bodyEl) return;
+
+    if (recaps.length === 0) {
+      pillsEl.innerHTML = '';
+      if (exportBtn) exportBtn.classList.add('hidden');
+      bodyEl.innerHTML = `<div class="empty-state" style="padding:28px 12px;"><p>${zh ? '暂无年度统计数据，打开游戏详情或点击「补齐未缓存明细」即可生成历年年度总结。' : 'No yearly recap data yet.'}</p></div>`;
+      return;
+    }
+
+    if (exportBtn) exportBtn.classList.remove('hidden');
+    if (!state.selectedRecapYear || !recaps.some((r) => r.year === state.selectedRecapYear)) {
+      state.selectedRecapYear = recaps[0].year;
+    }
+
+    pillsEl.innerHTML = recaps.map((r) =>
+      `<button class="year-pill ${r.year === state.selectedRecapYear ? 'active' : ''}" data-recap-year="${r.year}">${r.year}</button>`
+    ).join('');
+
+    const rec = recaps.find((r) => r.year === state.selectedRecapYear) || recaps[0];
+    const p = state.profile;
+    const gamerName = p ? (p.personaName || p.steamId64 || 'Steam Player') : 'Steam Player';
+    const gamerAvatar = p?.avatarUrl || 'app-icon.png';
+
+    const yearHours = Math.round((rec.estimatedMinutesPlayed || 0) / 60);
+    const monthsArr = Array.isArray(rec.monthlyCounts) && rec.monthlyCounts.length === 12
+      ? rec.monthlyCounts
+      : new Array(12).fill(0);
+    const maxM = Math.max(1, ...monthsArr);
+    const monthShortLabels = zh
+      ? ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']
+      : ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+
+    const completedList = Array.isArray(rec.completedGames) ? rec.completedGames : [];
+    const coverPreview = completedList.slice(0, 4);
+    const extraCovers = Math.max(0, completedList.length - coverPreview.length);
+
+    const rarest = rec.rarestUnlock;
+    const rarestName = rarest ? (zh ? (rarest.achNameZh || rarest.achNameEn) : (rarest.achNameEn || rarest.achNameZh)) : '';
+    const rarestGame = rarest ? (zh ? (rarest.gameNameZh || rarest.gameNameEn) : (rarest.gameNameEn || rarest.gameNameZh)) : '';
+
+    const topAch = rec.topAchievementsGame;
+    const topAchName = topAch ? (zh ? (topAch.nameZh || topAch.nameEn) : (topAch.nameEn || topAch.nameZh)) : '';
+
+    const topPlayed = Array.isArray(rec.topPlayedGames) ? rec.topPlayedGames : [];
+    const maxTopMins = topPlayed.length > 0 ? Math.max(1, topPlayed[0].minutesPlayed || 1) : 1;
+
+    const wallExpanded = state.expandedRecapWallYears.has(rec.year);
+    const wallItems = wallExpanded ? completedList : completedList.slice(0, 8);
+
+    bodyEl.innerHTML = `
+      <div class="yearly-hero-grid">
+        <div class="yearly-hero-card">
+          <div class="yearly-hero-top">
+            <div class="yearly-hero-user">
+              <img class="yearly-hero-avatar" src="${esc(gamerAvatar)}" alt="" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+              <div>
+                <div style="font-weight:800;font-size:15px;">${esc(gamerName)}</div>
+                <div style="font-size:11.5px;color:var(--text-muted);">${zh ? `Steam 成就猎人 · ${rec.year} 年度战绩` : `Steam Achievement Hunter · ${rec.year} Recap`}</div>
+              </div>
+            </div>
+            <div class="yearly-hero-badge">My ${rec.year} on Steam</div>
+          </div>
+
+          <div class="yearly-bento-grid">
+            <div class="yearly-bento-cell is-primary">
+              <div class="yearly-bento-label">${zh ? '年度解锁成就数' : 'Achievements Unlocked'}</div>
+              <div class="yearly-bento-value cyan">${Number(rec.achievementsUnlocked || 0).toLocaleString()} 🏆</div>
+              <div class="yearly-bento-note">${zh ? `共活跃于 ${rec.gamesPlayedCount || 0} 款游戏` : `Across ${rec.gamesPlayedCount || 0} games played`}</div>
+            </div>
+
+            <div class="yearly-bento-cell">
+              <div class="yearly-bento-label">${zh ? '年度达成全成就' : 'Perfect Games (100%)'}</div>
+              <div class="yearly-bento-value gold">★ ${rec.perfectCompleted || 0}</div>
+              ${coverPreview.length > 0 ? `
+                <div class="yearly-cover-strip">
+                  ${coverPreview.map((g) => `<img class="yearly-cover-mini" data-stats-open="${g.appId}" src="${esc(g.headerImage || getSteamHeaderFallback(g.appId))}" title="${esc(zh ? (g.nameZh || g.nameEn) : (g.nameEn || g.nameZh))}" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />`).join('')}
+                  ${extraCovers > 0 ? `<span class="yearly-cover-more">+${extraCovers}</span>` : ''}
+                </div>
+              ` : `<div class="yearly-bento-note">${zh ? '该年暂无 100% 记录' : 'No completions recorded'}</div>`}
+            </div>
+
+            <div class="yearly-bento-cell">
+              <div class="yearly-bento-label">${zh ? '1~12 月解锁分布' : 'Monthly Breakdown'}</div>
+              <div class="yearly-mini-bars">
+                ${monthsArr.map((c, idx) => {
+                  const h = c > 0 ? Math.max(14, Math.round((c / maxM) * 100)) : 8;
+                  const isPeak = (idx + 1) === rec.busiestMonth && c > 0;
+                  return `<div class="yearly-mini-col ${isPeak ? 'is-peak' : ''}" title="${esc(formatMonthName(idx + 1, zh))}: ${c}">
+                    <div class="yearly-mini-fill" style="height:${h}%;opacity:${c > 0 ? 1 : 0.2}"></div>
+                    <span class="yearly-mini-lbl">${monthShortLabels[idx]}</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="yearly-bento-cell">
+              <div class="yearly-bento-label">${zh ? '年度游玩时长' : 'Playtime Logged'}</div>
+              <div class="yearly-bento-value">⏱️ ${yearHours.toLocaleString()} ${zh ? '小时' : 'hrs'}</div>
+              <div class="yearly-bento-note">${zh ? '按当年全成就/活跃游戏累计时长统计' : 'From games completed or active this year'}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="yearly-highlights-grid">
+          <div class="yearly-highlight-tile">
+            <div class="yearly-hl-kicker">🔥 ${zh ? '最肝月份' : 'Busiest Month'}</div>
+            <div class="yearly-hl-big">${esc(formatMonthName(rec.busiestMonth, zh))}</div>
+            <div class="yearly-hl-sub">${rec.busiestMonthCount > 0 ? (zh ? `单月狂解 ${rec.busiestMonthCount} 个成就` : `${rec.busiestMonthCount} achievements unlocked`) : '--'}</div>
+          </div>
+
+          <div class="yearly-highlight-tile">
+            <div class="yearly-hl-kicker">⚡ ${zh ? '最长连续解锁' : 'Longest Streak'}</div>
+            <div class="yearly-hl-big">${rec.longestStreakDays || 0} ${zh ? '天' : 'days'}</div>
+            <div class="yearly-hl-sub">${zh ? '连续每日不断档解锁成就纪录' : 'Consecutive days with unlocks'}</div>
+          </div>
+
+          <div class="yearly-highlight-tile ${rarest ? 'clickable' : ''}" ${rarest ? `data-stats-open="${rarest.appId}"` : ''}>
+            <div class="yearly-hl-kicker">💎 ${zh ? '年度最稀有成就' : 'Rarest Unlock'}</div>
+            <div class="yearly-hl-big">${rarest ? `${Number(rarest.rarityPercentage || 0).toFixed(1)}%` : '--'}</div>
+            ${rarest ? `
+              <div class="yearly-hl-game">
+                <img src="${esc(rarest.iconUrl || rarest.gameHeaderImage || 'app-icon.png')}" alt="" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+                <div class="yearly-hl-sub"><strong>${esc(rarestName)}</strong><br/>${esc(rarestGame)}</div>
+              </div>
+            ` : `<div class="yearly-hl-sub">--</div>`}
+          </div>
+
+          <div class="yearly-highlight-tile ${topAch ? 'clickable' : ''}" ${topAch ? `data-stats-open="${topAch.appId}"` : ''}>
+            <div class="yearly-hl-kicker">🏆 ${zh ? '年度成就贡献王' : 'Top Achievements Game'}</div>
+            <div class="yearly-hl-big">${topAch ? `+${topAch.achievementsInYear}` : '--'}</div>
+            ${topAch ? `
+              <div class="yearly-hl-game">
+                <img src="${esc(topAch.headerImage || getSteamHeaderFallback(topAch.appId))}" alt="" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+                <div class="yearly-hl-sub"><strong>${esc(topAchName)}</strong><br/>${topAch.isCompleted100 ? (zh ? '★ 已达成 100% 全成就' : '★ 100% Perfect') : (zh ? `当年解锁 ${topAch.achievementsInYear} 个` : `${topAch.achievementsInYear} unlocked`)}</div>
+              </div>
+            ` : `<div class="yearly-hl-sub">--</div>`}
+          </div>
+        </div>
+      </div>
+
+      <div class="yearly-details-grid">
+        <div class="yearly-subpanel">
+          <h3>
+            <span>⏱️ ${zh ? `${rec.year} 游玩时长 Top 5` : `${rec.year} Most Played Top 5`}</span>
+            <span class="section-hint">${topPlayed.length} ${zh ? '款' : 'games'}</span>
+          </h3>
+          ${topPlayed.length === 0
+            ? `<div class="empty-state" style="padding:20px 8px;"><p>${zh ? '该年暂无时长记录' : 'No playtime recorded'}</p></div>`
+            : topPlayed.map((g, i) => {
+                const name = zh ? (g.nameZh || g.nameEn) : (g.nameEn || g.nameZh);
+                const pct = Math.max(5, Math.round(((g.minutesPlayed || 0) / maxTopMins) * 100));
+                return `
+                  <div class="timeline-row" data-stats-open="${g.appId}">
+                    <img class="timeline-icon" style="width:70px;height:34px;" src="${esc(g.headerImage || getSteamHeaderFallback(g.appId))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+                    <div class="timeline-info">
+                      <div class="timeline-ach">#${i + 1} ${esc(name)}</div>
+                      <div class="playtime-bar-mini"><div class="playtime-bar-mini-fill" style="width:${pct}%"></div></div>
+                    </div>
+                    <div class="timeline-right">
+                      <span style="font-size:12.5px;font-weight:700;color:var(--steam-cyan);">${esc(formatPlaytime(g.minutesPlayed, true))}</span>
+                      <span class="timeline-time">${g.isCompleted100 ? '★ 100%' : `${Math.round(g.progressPercentage || 0)}%`}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+        </div>
+
+        <div class="yearly-subpanel">
+          <h3>
+            <span>🏆 ${zh ? `${rec.year} 全成就封面墙` : `${rec.year} Perfect Trophy Wall`}</span>
+            <span class="section-hint">${completedList.length} ${zh ? '款' : 'Perfects'}</span>
+          </h3>
+          ${completedList.length === 0
+            ? `<div class="empty-state" style="padding:20px 8px;"><p>${zh ? '该年暂无全成就游戏' : 'No 100% games in this year'}</p></div>`
+            : `
+              <div class="yearly-wall-grid">
+                ${wallItems.map((g) => {
+                  const name = zh ? (g.nameZh || g.nameEn) : (g.nameEn || g.nameZh);
+                  return `
+                    <div class="yearly-wall-card" data-stats-open="${g.appId}" title="${esc(name)}">
+                      <div class="yearly-wall-thumb-wrap">
+                        <img src="${esc(g.headerImage || getSteamHeaderFallback(g.appId))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='app-icon.png'" />
+                        <span class="yearly-wall-star-dot">★</span>
+                      </div>
+                      <div class="yearly-wall-name">${esc(name)}</div>
+                      <div class="yearly-wall-date">${esc(formatShortDate(g.completedAtUtc))}</div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              ${completedList.length > 8 ? `
+                <button class="btn btn-ghost btn-sm" data-toggle-wall-year="${rec.year}" style="align-self:center;margin-top:auto;">
+                  ${wallExpanded
+                    ? (zh ? '收起封面墙' : 'Show Less')
+                    : (zh ? `展开全部 ${completedList.length} 款全成就游戏` : `Show All ${completedList.length} Perfect Games`)}
+                </button>
+              ` : ''}
+            `}
+        </div>
+      </div>
+    `;
+  }
+
+  async function exportYearlyRecapPng() {
+    const recaps = Array.isArray(state.statsData?.yearlyRecaps) ? state.statsData.yearlyRecaps : [];
+    const rec = recaps.find((r) => r.year === state.selectedRecapYear) || recaps[0];
+    if (!rec) return;
+
+    const zh = isChineseUi();
+    const W = 1200;
+    const H = 680;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    const roundRect = (x, y, w, h, r) => {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
     };
 
-    $('statsTimelineList').innerHTML = renderAchList(s.recentUnlocks, 'stats.timelineEmpty', false);
-    $('statsRarestList').innerHTML = renderAchList(s.rarestUnlocks, 'stats.rarestEmpty', true);
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#09121e');
+    bg.addColorStop(0.5, '#0f1f33');
+    bg.addColorStop(1, '#08101a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const glow = ctx.createRadialGradient(260, 120, 20, 260, 120, 440);
+    glow.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+    glow.addColorStop(1, 'rgba(26, 159, 255, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    roundRect(28, 28, W - 56, H - 56, 24);
+    ctx.strokeStyle = 'rgba(102, 192, 244, 0.36)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const gamerName = state.profile?.personaName || state.profile?.steamId64 || 'Steam Player';
+    ctx.fillStyle = '#f7c948';
+    ctx.font = 'bold 34px "Segoe UI", sans-serif';
+    ctx.fillText('★', 64, 96);
+    ctx.fillStyle = '#eaf3fc';
+    ctx.font = 'bold 30px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(gamerName, 108, 84);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? 'Steam 成就猎人 · 年度战绩总结' : 'Steam Achievement Hunter · Year in Review', 108, 108);
+
+    ctx.fillStyle = '#66c0f4';
+    ctx.font = 'bold 34px "Segoe UI", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`My ${rec.year} on Steam`, W - 64, 96);
+    ctx.textAlign = 'left';
+
+    const drawCard = (x, y, w, h, highlight = false) => {
+      roundRect(x, y, w, h, 16);
+      ctx.fillStyle = 'rgba(16, 29, 44, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = highlight ? 'rgba(102, 192, 244, 0.58)' : 'rgba(255, 255, 255, 0.09)';
+      ctx.lineWidth = highlight ? 2 : 1;
+      ctx.stroke();
+    };
+
+    // Row 1: 3 Big Cards
+    drawCard(56, 146, 354, 190, true);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '16px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '年度解锁成就数' : 'Achievements Unlocked', 82, 184);
+    ctx.fillStyle = '#66c0f4';
+    ctx.font = 'bold 52px "Segoe UI", sans-serif';
+    ctx.fillText(`${Number(rec.achievementsUnlocked || 0).toLocaleString()}`, 82, 254);
+    ctx.fillStyle = '#a3bfd9';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? `活跃于 ${rec.gamesPlayedCount || 0} 款游戏` : `Across ${rec.gamesPlayedCount || 0} games played`, 82, 304);
+
+    drawCard(428, 146, 354, 190);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '16px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '年度达成全成就' : 'Perfect Games (100%)', 454, 184);
+    ctx.fillStyle = '#f7c948';
+    ctx.font = 'bold 52px "Segoe UI", sans-serif';
+    ctx.fillText(`★ ${rec.perfectCompleted || 0}`, 454, 256);
+    ctx.fillStyle = '#a3bfd9';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    const hrs = Math.round((rec.estimatedMinutesPlayed || 0) / 60);
+    ctx.fillText(zh ? `累计游玩 ${hrs.toLocaleString()} 小时` : `${hrs.toLocaleString()} hours played`, 454, 304);
+
+    drawCard(800, 146, 344, 190);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '16px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '月度解锁曲线 (1-12月)' : 'Monthly Activity (Jan-Dec)', 826, 184);
+    const monthsArr = Array.isArray(rec.monthlyCounts) && rec.monthlyCounts.length === 12 ? rec.monthlyCounts : new Array(12).fill(0);
+    const maxM = Math.max(1, ...monthsArr);
+    for (let i = 0; i < 12; i++) {
+      const bx = 826 + i * 24.5;
+      const maxH = 88;
+      const bh = monthsArr[i] > 0 ? Math.max(8, Math.round((monthsArr[i] / maxM) * maxH)) : 5;
+      ctx.fillStyle = (i + 1) === rec.busiestMonth && monthsArr[i] > 0 ? '#38bdf8' : (monthsArr[i] > 0 ? '#1a9fff' : 'rgba(255,255,255,0.12)');
+      roundRect(bx, 310 - bh, 16, bh, 3);
+      ctx.fill();
+    }
+
+    // Row 2: 4 Highlight Cards
+    const truncate = (str, n) => (str && str.length > n ? str.slice(0, n - 1) + '…' : (str || '--'));
+
+    drawCard(56, 358, 256, 215);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '🔥 最肝月份' : '🔥 Busiest Month', 78, 396);
+    ctx.fillStyle = '#66c0f4';
+    ctx.font = 'bold 38px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(formatMonthName(rec.busiestMonth, zh), 78, 462);
+    ctx.fillStyle = '#a3bfd9';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? `单月解锁 ${rec.busiestMonthCount || 0} 个` : `${rec.busiestMonthCount || 0} unlocked`, 78, 520);
+
+    drawCard(330, 358, 256, 215);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '⚡ 最长连续解锁' : '⚡ Longest Streak', 352, 396);
+    ctx.fillStyle = '#66c0f4';
+    ctx.font = 'bold 38px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(`${rec.longestStreakDays || 0} ${zh ? '天' : 'days'}`, 352, 462);
+    ctx.fillStyle = '#a3bfd9';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '连续每日解锁纪录' : 'Consecutive unlock days', 352, 520);
+
+    drawCard(604, 358, 260, 215);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '💎 年度最稀有成就' : '💎 Rarest Unlock', 626, 396);
+    ctx.fillStyle = '#c084fc';
+    ctx.font = 'bold 36px "Segoe UI", sans-serif';
+    ctx.fillText(rec.rarestUnlock ? `${Number(rec.rarestUnlock.rarityPercentage || 0).toFixed(1)}%` : '--', 626, 456);
+    ctx.fillStyle = '#eaf3fc';
+    ctx.font = 'bold 15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    const rName = rec.rarestUnlock ? (zh ? (rec.rarestUnlock.achNameZh || rec.rarestUnlock.achNameEn) : (rec.rarestUnlock.achNameEn || rec.rarestUnlock.achNameZh)) : '--';
+    const rGame = rec.rarestUnlock ? (zh ? (rec.rarestUnlock.gameNameZh || rec.rarestUnlock.gameNameEn) : (rec.rarestUnlock.gameNameEn || rec.rarestUnlock.gameNameZh)) : '';
+    ctx.fillText(truncate(rName, 16), 626, 502);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '13.5px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(truncate(rGame, 19), 626, 530);
+
+    drawCard(882, 358, 262, 215);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(zh ? '⏱️ 年度最肝游戏' : '⏱️ Most Played Game', 904, 396);
+    const tp = rec.topPlayedGames?.[0];
+    ctx.fillStyle = '#f7c948';
+    ctx.font = 'bold 34px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(tp ? formatPlaytime(tp.minutesPlayed, true) : '--', 904, 456);
+    ctx.fillStyle = '#eaf3fc';
+    ctx.font = 'bold 15px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    const tpName = tp ? (zh ? (tp.nameZh || tp.nameEn) : (tp.nameEn || tp.nameZh)) : '--';
+    ctx.fillText(truncate(tpName, 16), 904, 502);
+    ctx.fillStyle = '#8aa8c7';
+    ctx.font = '13.5px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(tp?.isCompleted100 ? (zh ? '★ 已达成 100% 全成就' : '★ 100% Perfect') : '', 904, 530);
+
+    ctx.fillStyle = '#5a7896';
+    ctx.font = '13.5px "Segoe UI", sans-serif';
+    ctx.fillText(`Generated by Steam Achievement Hunter v${state.appVersion}`, 56, H - 52);
+    ctx.textAlign = 'right';
+    ctx.fillText('github.com/Mymumu/Steam-Achievement-Hunter', W - 56, H - 52);
+    ctx.textAlign = 'left';
+
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      const res = await invokeHost('saveRecapImage', {
+        fileName: `Steam_Year_${rec.year}_${gamerName.replace(/[^a-zA-Z0-9_-]/g, '')}.png`,
+        dataUrl
+      });
+      showToast(zh ? `年度战绩图已保存：${res.fileName}` : `Saved recap PNG: ${res.fileName}`, 'success', 4000);
+    } catch (err) {
+      showToast(err.message, 'error', 4500);
+    }
+  }
+
+  function switchSettingsTab(tab) {
+    state.settingsTab = tab || 'general';
+    document.querySelectorAll('#settingsTabs .modal-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-settings-tab') === state.settingsTab);
+    });
+    $('settingsTabGeneral').classList.toggle('hidden', state.settingsTab !== 'general');
+    $('settingsTabHelp').classList.toggle('hidden', state.settingsTab !== 'help');
+    $('settingsTabAbout').classList.toggle('hidden', state.settingsTab !== 'about');
+    if (state.settingsTab !== 'general') renderSettingsHelpAndAbout();
+  }
+
+  function renderSettingsHelpAndAbout() {
+    const zh = isChineseUi();
+    const helpEl = $('settingsTabHelp');
+    const aboutEl = $('settingsTabAbout');
+    if (!helpEl || !aboutEl) return;
+
+    helpEl.innerHTML = zh ? `
+      <div class="help-card">
+        <h4>⚡ 免配置本机直读 & 云端全库同步</h4>
+        <ul>
+          <li>软件启动时会自动识别本机 Steam 客户端（<code>loginusers.vdf</code>、<code>localconfig.vdf</code> 与 <code>appcache/stats</code>），无需密码秒开已玩游戏与本地成就。</li>
+          <li>在「常规设置」中扫码登录 Steam 或填入 <code>Steam Web API Key</code>，即可同步未在本机玩过的全部云端库存、私密资料成就与官方 <strong>资料受限（Profile Features Limited）</strong> 标识。</li>
+        </ul>
+      </div>
+      <div class="help-card">
+        <h4>🎯 进行中筛选 & 忽略列表 & 隐藏成就</h4>
+        <ul>
+          <li><strong>进行中</strong> 仅包含已解锁 ≥1 个成就但未达 100% 的游戏，自动排除云挂卡 0 成就游戏。</li>
+          <li>右键任意游戏卡片（或在详情页顶部）可一键 <strong>忽略</strong>、<strong>启动</strong>、<strong>打开目录</strong> 或通过 Steam <strong>卸载</strong>。</li>
+          <li>点开成就详情默认 <strong>English</strong> 方便查 SteamHunters / Steam 指南，一键秒切简体中文或双语；支持自定义 DeepL / OpenAI 兼容翻译引擎。</li>
+        </ul>
+      </div>
+      <div class="help-card">
+        <h4>🌍 扩展新语种（零代码贡献）</h4>
+        <ul>
+          <li>点击「常规设置 → 📂 语言包目录」，复制 <code>en.json</code> 并重命名为 <code>ja.json</code> / <code>ko.json</code> 等即可热加载新语言，也可直接向 GitHub 仓库提交 PR。</li>
+        </ul>
+      </div>
+    ` : `
+      <div class="help-card">
+        <h4>⚡ Local Auto-Detect & Full Cloud Sync</h4>
+        <ul>
+          <li>Automatically reads your local Steam client (<code>loginusers.vdf</code>, <code>localconfig.vdf</code>, <code>appcache/stats</code>) with zero setup.</li>
+          <li>Sign in via QR or add a <code>Steam Web API Key</code> in General Settings to sync unplayed cloud games, private profiles, and official <strong>Profile Features Limited</strong> status.</li>
+        </ul>
+      </div>
+      <div class="help-card">
+        <h4>🎯 In Progress, Ignore List & Bilingual Guides</h4>
+        <ul>
+          <li><strong>In Progress</strong> only counts games with ≥1 unlocked achievement below 100%, filtering out 0-achievement idled games.</li>
+          <li>Right-click any game card to launch, open folder, ignore, or uninstall cleanly via Steam.</li>
+          <li>Achievement details open in <strong>English</strong> by default for fast SteamHunters / Guides lookup, with one-click Chinese/Bilingual switch and pluggable Free / DeepL / OpenAI translators.</li>
+        </ul>
+      </div>
+      <div class="help-card">
+        <h4>🌍 Adding New UI Languages (Zero Code)</h4>
+        <ul>
+          <li>Open <strong>General → Locales Folder</strong> and drop a translated <code>.json</code> file (copied from <code>en.json</code>) to add a new language immediately, or submit a PR on GitHub.</li>
+        </ul>
+      </div>
+    `;
+
+    const logs = zh ? [
+      {
+        ver: 'v1.1.0',
+        title: '统计年度总结、战绩长图导出、滚动记忆与断代代理自愈',
+        latest: true,
+        items: [
+          '全新「🗓️ 历年年度总结（My Year on Steam）」：按年查看解锁成就、全成就荣誉封面墙、1~12 月分布、最肝月份、最长连击天数、年度最稀有成就与时长 Top 5，并支持一键「📸 导出年度战绩图 PNG」。',
+          '统计面板升级：新增「🏆 全成就荣誉时间线 / 🕒 最近解锁」切换、「💎 最稀有 / ⏱️ 历史时长 Top 15」展柜切换与「⚡ 补齐未缓存明细」批量拉取按钮。',
+          '新增智能本地代理自愈（ResilientHttpHandler）：关闭 Clash / v2rayN 残留系统代理时自动秒切直连，不再卡死报错。',
+          '新增品牌动画启动页、HiDPI PerMonitorV2 清单与 WebView2 锁冲突自动回退，适配竖屏 / 窄副屏响应式布局。',
+          '返回游戏库 / 本地库 / 统计面板自动恢复精确滚动位置并高亮「刚刚查看」游戏；详情页新增一键「📋 复制」游戏名；新增 DLC 预警条支持智能暂隐；设置弹窗升级 3 标签页（常规 / 帮助 / 关于）。'
+        ]
+      },
+      {
+        ver: 'v1.0.0',
+        title: '首个公开开源版本发布',
+        latest: false,
+        items: [
+          '支持本机 Steam 客户端免登录直读 + 扫码 / Web API Key 完整云端同步。',
+          '支持进行中筛选（排除 0 成就挂卡游戏）、忽略列表、新增 DLC 成就预警、资料受限标识、大库存渐进式渲染、本地库一键启动/卸载、双主题与零代码可扩展多语言。'
+        ]
+      }
+    ] : [
+      {
+        ver: 'v1.1.0',
+        title: 'Yearly Recaps, PNG Poster Export, Scroll Memory & Dead-Proxy Auto-Fallback',
+        latest: true,
+        items: [
+          'Added "🗓️ My Year on Steam" Yearly Recaps per year: unlocked achievements, 100% trophy wall, 12-month mini chart, busiest month, longest streak, rarest unlock, Top 5 most played & one-click "📸 Export Recap PNG".',
+          'Upgraded Stats dashboard with Perfect Completions / Recent Unlocks toggle, Rarest / Top 15 Most Played showcase & one-click "⚡ Cache Missing Details".',
+          'Added ResilientHttpHandler smart dead-proxy auto-fallback when local Clash/v2rayN proxy exits.',
+          'Added branded animated splash screen, PerMonitorV2 HiDPI manifest, WebView2 lock fallback & responsive portrait monitor layout.',
+          'Preserves exact scroll position & highlights Last Viewed game on return, adds one-click Copy Game Title button, smart dismissible New DLC alert banner & 3-tab Settings modal (General / Help / About).'
+        ]
+      },
+      {
+        ver: 'v1.0.0',
+        title: 'Initial Open-Source Release',
+        latest: false,
+        items: [
+          'Zero-friction local Steam auto-detect + optional QR sign-in / Web API Key full cloud sync.',
+          'In Progress filter, Ignore list, New DLC alerts, Profile-Limited detection, chunked large-library rendering, local launch/uninstall, Dark/Light themes & extensible i18n.'
+        ]
+      }
+    ];
+
+    aboutEl.innerHTML = `
+      <div class="about-hero">
+        <img class="about-hero-icon" src="app-icon.png" alt="" />
+        <div class="about-hero-meta">
+          <h4>${esc(t('app.title'))} <span class="version-pill">v${esc(state.appVersion)}</span></h4>
+          <p>${zh ? '专为 Steam 成就猎人打造的轻量级开源桌面追踪工具（只读安全，不修改任何成就）' : 'Lightweight open-source Windows desktop tracker for Steam achievement hunters (100% read-only)'}</p>
+          <div class="about-badges">
+            <span class="about-badge">.NET 9 WPF</span>
+            <span class="about-badge">WebView2</span>
+            <span class="about-badge">MIT License</span>
+            <button class="mini-btn" id="aboutOpenGithubBtn">🔗 GitHub</button>
+          </div>
+        </div>
+      </div>
+      <div class="changelog-heading">${zh ? '📋 更新日志' : '📋 Changelog'}</div>
+      <div class="changelog-list">
+        ${logs.map((log) => `
+          <div class="changelog-item ${log.latest ? 'is-latest' : ''}">
+            <div class="changelog-header">
+              <div class="changelog-ver-group">
+                <span class="changelog-ver">${esc(log.ver)}</span>
+                <span class="changelog-title">${esc(log.title)}</span>
+              </div>
+              ${log.latest ? `<span class="changelog-latest-tag">${zh ? '当前版本' : 'Latest'}</span>` : ''}
+            </div>
+            <ul>${log.items.map((it) => `<li>${esc(it)}</li>`).join('')}</ul>
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    const ghBtn = $('aboutOpenGithubBtn');
+    if (ghBtn) {
+      ghBtn.addEventListener('click', () => invokeHost('openUrl', { url: 'https://github.com/Mymumu/Steam-Achievement-Hunter' }));
+    }
   }
 
   // --- Translator Settings UI ---
@@ -1794,6 +2611,55 @@
     });
 
     $('refreshStatsBtn').addEventListener('click', () => loadAndRenderStats());
+    $('hydrateMissingStatsBtn').addEventListener('click', async () => {
+      const btn = $('hydrateMissingStatsBtn');
+      btn.disabled = true;
+      btn.textContent = isChineseUi() ? '⏳ 正在补齐明细...' : '⏳ Caching details...';
+      try {
+        const res = await invokeHost('hydrateMissingStatsGames');
+        if (res?.stats) {
+          state.statsData = res.stats;
+          renderStatsView(res.stats);
+        }
+        showToast(t('toast.hydrated', { count: res?.hydratedCount || 0 }), 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        if (state.statsData) renderStatsView(state.statsData);
+      }
+    });
+    $('statsLeftToggle').addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.statsLeftTab = btn.getAttribute('data-left-tab') || 'perfect';
+      renderStatsLeftPanel(state.statsData);
+    });
+    $('statsShowcaseToggle').addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.statsShowcaseTab = btn.getAttribute('data-showcase') || 'rarest';
+      renderStatsRightPanel(state.statsData);
+    });
+    $('yearlyPills').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-recap-year]');
+      if (!btn) return;
+      state.selectedRecapYear = Number(btn.getAttribute('data-recap-year'));
+      renderYearlyRecapSection(state.statsData);
+    });
+    $('exportYearPngBtn').addEventListener('click', () => exportYearlyRecapPng());
+    $('yearlyRecapBody').addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('[data-toggle-wall-year]');
+      if (toggleBtn) {
+        const yr = Number(toggleBtn.getAttribute('data-toggle-wall-year'));
+        if (state.expandedRecapWallYears.has(yr)) state.expandedRecapWallYears.delete(yr);
+        else state.expandedRecapWallYears.add(yr);
+        renderYearlyRecapSection(state.statsData);
+        return;
+      }
+      const openEl = e.target.closest('[data-stats-open]');
+      if (openEl) openGameDetail(Number(openEl.getAttribute('data-stats-open')), false);
+    });
     $('exportMdBtn').addEventListener('click', async () => {
       try {
         const res = await invokeHost('exportReport', { format: 'md' });
@@ -1953,6 +2819,15 @@
       renderLibraryList();
     });
 
+    $('dismissLostBannerBtn').addEventListener('click', () => {
+      const sig = $('lostCompletionBanner').dataset.lostSig || '';
+      if (sig) {
+        state.dismissedLostSignature = sig;
+        localStorage.setItem('sah_dismissed_lost_sig', sig);
+      }
+      $('lostCompletionBanner').classList.add('hidden');
+    });
+
     $('toggleRecentBtn').addEventListener('click', () => {
       state.recentCollapsed = !state.recentCollapsed;
       renderRecentSpotlight();
@@ -2068,7 +2943,12 @@
 
       const card = e.target.closest('[data-open-game]');
       if (card) {
-        openGameDetail(Number(card.getAttribute('data-open-game')), false);
+        openGameDetail(
+          Number(card.getAttribute('data-open-game')),
+          false,
+          null,
+          card.getAttribute('data-open-from') === 'recent'
+        );
       }
     };
 
@@ -2160,14 +3040,16 @@
     });
 
     // Detail View controls
-    $('backToLibraryBtn').addEventListener('click', () => {
-      if (state.returnTab === 'local') {
-        showLocalGamesView();
-      } else if (state.returnTab === 'stats') {
-        showStatsView();
-      } else {
-        showLibraryView();
-        renderLibraryAll();
+    $('backToLibraryBtn').addEventListener('click', () => returnFromDetailView());
+
+    $('copyDetailTitleBtn').addEventListener('click', async () => {
+      const text = $('detailTitlePrimary')?.textContent?.trim() || '';
+      if (!text || text === '--') return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(t('toast.copied', { text }), 'success', 1800);
+      } catch {
+        showToast(t('toast.copyFail'), 'error');
       }
     });
 
@@ -2349,8 +3231,14 @@
 
     // Settings Modal
     $('settingsBtn').addEventListener('click', () => {
+      switchSettingsTab('general');
       $('settingsModal').classList.remove('hidden');
       loadTranslatorSettings();
+    });
+    $('settingsTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.modal-tab');
+      if (!btn) return;
+      switchSettingsTab(btn.getAttribute('data-settings-tab') || 'general');
     });
     $('translatorProviderSelect').addEventListener('change', updateTranslatorFieldsVisibility);
     $('saveTranslatorBtn').addEventListener('click', async () => {
@@ -2430,12 +3318,7 @@
         } else if (!$('settingsModal').classList.contains('hidden')) {
           $('settingsModal').classList.add('hidden');
         } else if (!$('detailView').classList.contains('hidden')) {
-          if (state.returnTab === 'local') showLocalGamesView();
-          else if (state.returnTab === 'stats') showStatsView();
-          else {
-            showLibraryView();
-            renderLibraryAll();
-          }
+          returnFromDetailView();
         }
       }
     });

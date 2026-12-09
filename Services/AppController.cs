@@ -7,6 +7,8 @@ namespace SteamAchievementHunter.Services;
 
 public sealed class AppController
 {
+    public const string CurrentAppVersion = "1.1.0";
+
     private readonly SteamAuthService _auth;
     private readonly SteamApiService _api;
     private readonly LocalCacheService _cache;
@@ -55,6 +57,8 @@ public sealed class AppController
             "toggleIgnore" => ToggleIgnore(GetIntArg(payload, "appId", 0)),
             "markPreviouslyCompleted" => MarkPreviouslyCompleted(GetIntArg(payload, "appId", 0)),
             "getStatsOverview" => _cache.BuildStatsOverview(),
+            "hydrateMissingStatsGames" => await HydrateMissingStatsGamesAsync(),
+            "saveRecapImage" => SaveRecapImage(GetStringArg(payload, "fileName"), GetStringArg(payload, "dataUrl")),
             "exportReport" => ExportReport(GetStringArg(payload, "format")),
             "getTranslatorConfig" => _translatorConfig.GetPublicDto(),
             "saveTranslatorConfig" => _translatorConfig.SaveConfig(
@@ -128,6 +132,7 @@ public sealed class AppController
 
         return new AppBootstrapDto
         {
+            AppVersion = CurrentAppVersion,
             IsConnected = true,
             HasCloudAuth = _auth.HasCloudAuth,
             AuthMode = session.AuthMode,
@@ -339,6 +344,7 @@ public sealed class AppController
 
         return new AppBootstrapDto
         {
+            AppVersion = CurrentAppVersion,
             IsConnected = true,
             HasCloudAuth = _auth.HasCloudAuth,
             AuthMode = session.AuthMode,
@@ -508,6 +514,85 @@ public sealed class AppController
         var updated = _cache.MarkAsPreviouslyCompleted(appId)
             ?? throw new AppErrorException("ERR_GAME_NOT_FOUND");
         return LocalCacheService.ToSummaryDto(updated);
+    }
+
+    private async Task<object> HydrateMissingStatsGamesAsync()
+    {
+        var session = _auth.CurrentSession ?? throw new AppErrorException("ERR_NO_ACCOUNT");
+        var doc = _cache.Snapshot();
+        var targets = doc.Games
+            .Where(g => !g.IsIgnored && g.HasAchievements && g.TotalAchievements > 0 && g.CurrentAchievements > 0 && g.Achievements.Count == 0)
+            .OrderByDescending(g => g.IsCompleted100)
+            .ThenByDescending(g => g.LastTimePlayedUtc)
+            .Take(30)
+            .ToList();
+
+        if (targets.Count == 0)
+            return new { hydratedCount = 0, stats = _cache.BuildStatsOverview() };
+
+        int done = 0;
+        using var gate = new SemaphoreSlim(4, 4);
+        var tasks = targets.Select(async game =>
+        {
+            await gate.WaitAsync();
+            try
+            {
+                var localSchema = _localSteam.ReadLocalAchievementsForApp(session.SteamId64, game.AppId, out _);
+                var fresh = await _api.FetchGameAchievementsBilingualAsync(
+                    session.SteamId64, game.AppId, localSchema, session.AccessToken, session.WebApiKey);
+                if (fresh.Count > 0)
+                {
+                    var updated = _cache.UpdateGameAchievements(game.AppId, fresh);
+                    if (updated != null)
+                    {
+                        Interlocked.Increment(ref done);
+                        _emitEvent("gameUpdated", LocalCacheService.ToSummaryDto(updated));
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+        return new { hydratedCount = done, stats = _cache.BuildStatsOverview() };
+    }
+
+    private object SaveRecapImage(string fileName, string dataUrl)
+    {
+        if (string.IsNullOrWhiteSpace(dataUrl))
+            throw new AppErrorException("ERR_UNKNOWN_ACTION", "empty image");
+
+        int comma = dataUrl.IndexOf(',');
+        string base64 = comma >= 0 ? dataUrl.Substring(comma + 1) : dataUrl;
+        byte[] bytes = Convert.FromBase64String(base64);
+
+        var exportsDir = Path.Combine(_appDataDir, "exports");
+        Directory.CreateDirectory(exportsDir);
+        string safeName = string.IsNullOrWhiteSpace(fileName)
+            ? $"Steam_Year_Recap_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+            : new string(fileName.Where(c => !Path.GetInvalidFileNameChars().Contains(c)).ToArray());
+        if (!safeName.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            safeName += ".png";
+
+        var fullPath = Path.Combine(exportsDir, safeName);
+        File.WriteAllBytes(fullPath, bytes);
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{fullPath}\"",
+                UseShellExecute = true
+            });
+        }
+        catch { }
+
+        return new { filePath = fullPath, fileName = safeName };
     }
 
     private object ExportReport(string format)

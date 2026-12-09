@@ -397,12 +397,17 @@ public sealed class LocalCacheService
                 ? Math.Round(started.Average(g => Math.Min(100.0, g.ProgressPercentage)), 1)
                 : 0;
 
-            var allUnlocked = new List<TimelineAchievementDto>();
+            var allUnlocked = new List<(TimelineAchievementDto Dto, DateTimeOffset? LocalTime)>();
             int cachedDetailGames = 0;
+            int uncachedPlayedGames = 0;
 
             foreach (var g in activeGames)
             {
-                if (g.Achievements.Count > 0) cachedDetailGames++;
+                if (g.Achievements.Count > 0)
+                    cachedDetailGames++;
+                else if (g.HasAchievements && g.TotalAchievements > 0 && g.CurrentAchievements > 0)
+                    uncachedPlayedGames++;
+
                 string header = string.IsNullOrWhiteSpace(g.HeaderImage)
                     ? LocalSteamService.BuildCdnHeaderUrl(g.AppId)
                     : g.HeaderImage;
@@ -410,7 +415,11 @@ public sealed class LocalCacheService
                 foreach (var a in g.Achievements)
                 {
                     if (!a.IsUnlocked) continue;
-                    allUnlocked.Add(new TimelineAchievementDto
+                    DateTimeOffset? localTime = a.TimeUnlockedUtc.HasValue && a.TimeUnlockedUtc.Value.Year >= 2005
+                        ? a.TimeUnlockedUtc.Value.ToLocalTime()
+                        : null;
+
+                    allUnlocked.Add((new TimelineAchievementDto
                     {
                         AppId = g.AppId,
                         GameNameEn = g.NameEn,
@@ -424,24 +433,84 @@ public sealed class LocalCacheService
                         IconUrl = !string.IsNullOrWhiteSpace(a.IconUrl) ? a.IconUrl : a.IconGrayUrl,
                         RarityPercentage = a.RarityPercentage,
                         TimeUnlockedUtc = a.TimeUnlockedUtc.HasValue ? a.TimeUnlockedUtc.Value.ToString("O") : ""
-                    });
+                    }, localTime));
                 }
             }
 
             var recentUnlocks = allUnlocked
-                .Where(a => !string.IsNullOrEmpty(a.TimeUnlockedUtc))
-                .OrderByDescending(a => a.TimeUnlockedUtc, StringComparer.Ordinal)
+                .Where(x => !string.IsNullOrEmpty(x.Dto.TimeUnlockedUtc))
+                .OrderByDescending(x => x.Dto.TimeUnlockedUtc, StringComparer.Ordinal)
                 .Take(60)
+                .Select(x => x.Dto)
                 .ToList();
 
             var rarestUnlocks = allUnlocked
-                .Where(a => a.RarityPercentage > 0)
-                .OrderBy(a => a.RarityPercentage)
+                .Where(x => x.Dto.RarityPercentage > 0)
+                .OrderBy(x => x.Dto.RarityPercentage)
                 .Take(15)
+                .Select(x => x.Dto)
                 .ToList();
 
-            // Last 12 months unlock counts
-            var now = DateTimeOffset.UtcNow;
+            // 100% Perfect completions timeline sorted by completion timestamp desc
+            var completedEntries = new List<(CompletedGameStatDto Dto, DateTimeOffset? LocalCompletedAt)>();
+            foreach (var g in perfect)
+            {
+                DateTimeOffset? maxUnlock = null;
+                foreach (var a in g.Achievements)
+                {
+                    if (a.IsUnlocked && a.TimeUnlockedUtc.HasValue && a.TimeUnlockedUtc.Value.Year >= 2005)
+                    {
+                        if (!maxUnlock.HasValue || a.TimeUnlockedUtc.Value > maxUnlock.Value)
+                            maxUnlock = a.TimeUnlockedUtc.Value;
+                    }
+                }
+
+                bool isExact = maxUnlock.HasValue;
+                DateTimeOffset? effectiveUtc = maxUnlock
+                    ?? (g.LastTimePlayedUtc.Year >= 2005 ? (DateTimeOffset?)g.LastTimePlayedUtc : null)
+                    ?? (g.FirstCompleted100Utc.HasValue && g.FirstCompleted100Utc.Value.Year >= 2005 ? g.FirstCompleted100Utc : null);
+
+                completedEntries.Add((new CompletedGameStatDto
+                {
+                    AppId = g.AppId,
+                    NameEn = g.NameEn,
+                    NameZh = g.NameZh,
+                    HeaderImage = string.IsNullOrWhiteSpace(g.HeaderImage) ? LocalSteamService.BuildCdnHeaderUrl(g.AppId) : g.HeaderImage,
+                    TotalAchievements = g.TotalAchievements > 0 ? g.TotalAchievements : g.CurrentAchievements,
+                    MinutesPlayed = g.MinutesPlayed,
+                    CompletedAtUtc = effectiveUtc.HasValue ? effectiveUtc.Value.ToString("O") : "",
+                    IsExactTimestamp = isExact,
+                    IsProfileLimited = g.IsProfileLimited
+                }, effectiveUtc?.ToLocalTime()));
+            }
+
+            var completedTimeline = completedEntries
+                .OrderByDescending(x => x.LocalCompletedAt ?? DateTimeOffset.MinValue)
+                .ThenByDescending(x => x.Dto.TotalAchievements)
+                .Select(x => x.Dto)
+                .ToList();
+
+            // Top 15 All-Time Most Played games
+            var topPlayedAllTime = activeGames
+                .Where(g => (g.MinutesPlayed ?? 0) > 0)
+                .OrderByDescending(g => g.MinutesPlayed ?? 0)
+                .Take(15)
+                .Select(g => new TopPlayedGameDto
+                {
+                    AppId = g.AppId,
+                    NameEn = g.NameEn,
+                    NameZh = g.NameZh,
+                    HeaderImage = string.IsNullOrWhiteSpace(g.HeaderImage) ? LocalSteamService.BuildCdnHeaderUrl(g.AppId) : g.HeaderImage,
+                    MinutesPlayed = g.MinutesPlayed ?? 0,
+                    CurrentAchievements = g.CurrentAchievements,
+                    TotalAchievements = g.TotalAchievements,
+                    ProgressPercentage = g.ProgressPercentage,
+                    IsCompleted100 = g.IsCompleted100
+                })
+                .ToList();
+
+            // Last 12 months unlock counts (local time)
+            var now = DateTimeOffset.Now;
             var monthCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             var orderedMonths = new List<string>(12);
             for (int m = 11; m >= 0; m--)
@@ -451,11 +520,11 @@ public sealed class LocalCacheService
                 monthCounts[key] = 0;
             }
 
-            foreach (var a in allUnlocked)
+            foreach (var x in allUnlocked)
             {
-                if (a.TimeUnlockedUtc.Length >= 7)
+                if (x.LocalTime.HasValue)
                 {
-                    var key = a.TimeUnlockedUtc.Substring(0, 7);
+                    var key = x.LocalTime.Value.ToString("yyyy-MM");
                     if (monthCounts.ContainsKey(key))
                         monthCounts[key]++;
                 }
@@ -467,6 +536,184 @@ public sealed class LocalCacheService
                 Count = monthCounts[k]
             }).ToList();
 
+            // Yearly Recaps ("My Year on Steam") with accurate historical year attribution
+            var yearsSet = new HashSet<int>();
+            int maxValidYear = now.Year + 1;
+            foreach (var x in allUnlocked)
+            {
+                if (x.LocalTime.HasValue && x.LocalTime.Value.Year >= 2005 && x.LocalTime.Value.Year <= maxValidYear)
+                    yearsSet.Add(x.LocalTime.Value.Year);
+            }
+            foreach (var c in completedEntries)
+            {
+                if (c.LocalCompletedAt.HasValue && c.LocalCompletedAt.Value.Year >= 2005 && c.LocalCompletedAt.Value.Year <= maxValidYear)
+                    yearsSet.Add(c.LocalCompletedAt.Value.Year);
+            }
+            foreach (var g in started)
+            {
+                if (g.LastTimePlayedUtc.Year >= 2005 && g.LastTimePlayedUtc.Year <= maxValidYear)
+                    yearsSet.Add(g.LastTimePlayedUtc.ToLocalTime().Year);
+            }
+
+            var gameById = activeGames.ToDictionary(g => g.AppId);
+            var completedYearByAppId = new Dictionary<int, int>();
+            foreach (var c in completedEntries)
+            {
+                if (c.LocalCompletedAt.HasValue)
+                    completedYearByAppId[c.Dto.AppId] = c.LocalCompletedAt.Value.Year;
+            }
+
+            var yearlyRecaps = new List<YearlyRecapDto>();
+            foreach (int year in yearsSet.OrderByDescending(y => y))
+            {
+                var yearUnlocks = allUnlocked
+                    .Where(x => x.LocalTime.HasValue && x.LocalTime.Value.Year == year)
+                    .ToList();
+
+                var yearMonths = new int[12];
+                var unlockDays = new SortedSet<DateOnly>();
+                var achByApp = new Dictionary<int, int>();
+
+                foreach (var u in yearUnlocks)
+                {
+                    var lt = u.LocalTime!.Value;
+                    yearMonths[lt.Month - 1]++;
+                    unlockDays.Add(DateOnly.FromDateTime(lt.Date));
+                    achByApp[u.Dto.AppId] = achByApp.GetValueOrDefault(u.Dto.AppId) + 1;
+                }
+
+                // Include uncached started games whose completion/last-played falls in this year
+                int uncachedYearAch = 0;
+                foreach (var g in started)
+                {
+                    if (g.Achievements.Count > 0) continue;
+                    int effYear = completedYearByAppId.TryGetValue(g.AppId, out var cy)
+                        ? cy
+                        : (g.LastTimePlayedUtc.Year >= 2005 ? g.LastTimePlayedUtc.ToLocalTime().Year : 0);
+                    if (effYear == year)
+                    {
+                        uncachedYearAch += g.CurrentAchievements;
+                        if (!achByApp.ContainsKey(g.AppId))
+                            achByApp[g.AppId] = g.CurrentAchievements;
+                    }
+                }
+
+                int longestStreak = 0, curStreak = 0;
+                DateOnly? prevDay = null;
+                foreach (var day in unlockDays)
+                {
+                    if (prevDay.HasValue && day.DayNumber == prevDay.Value.DayNumber + 1)
+                        curStreak++;
+                    else
+                        curStreak = 1;
+                    if (curStreak > longestStreak) longestStreak = curStreak;
+                    prevDay = day;
+                }
+
+                int busiestMonth = 0, busiestMonthCount = 0;
+                for (int i = 0; i < 12; i++)
+                {
+                    if (yearMonths[i] > busiestMonthCount)
+                    {
+                        busiestMonthCount = yearMonths[i];
+                        busiestMonth = i + 1;
+                    }
+                }
+
+                var yearRarest = yearUnlocks
+                    .Where(u => u.Dto.RarityPercentage > 0)
+                    .OrderBy(u => u.Dto.RarityPercentage)
+                    .Select(u => u.Dto)
+                    .FirstOrDefault()
+                    ?? yearUnlocks.Select(u => u.Dto).FirstOrDefault();
+
+                var yearCompletedGames = completedEntries
+                    .Where(c => c.LocalCompletedAt.HasValue && c.LocalCompletedAt.Value.Year == year)
+                    .OrderByDescending(c => c.LocalCompletedAt!.Value)
+                    .Select(c => c.Dto)
+                    .ToList();
+
+                var activeYearAppIds = new HashSet<int>(achByApp.Keys);
+                foreach (var c in yearCompletedGames) activeYearAppIds.Add(c.AppId);
+                foreach (var g in activeGames)
+                {
+                    if ((g.CurrentAchievements > 0 || (g.MinutesPlayed ?? 0) > 0) &&
+                        g.LastTimePlayedUtc.Year >= 2005 &&
+                        g.LastTimePlayedUtc.ToLocalTime().Year == year)
+                    {
+                        activeYearAppIds.Add(g.AppId);
+                    }
+                }
+
+                var attributedGames = activeGames
+                    .Where(g =>
+                    {
+                        if ((g.MinutesPlayed ?? 0) <= 0) return false;
+                        int attrYear = completedYearByAppId.TryGetValue(g.AppId, out var cy)
+                            ? cy
+                            : (g.LastTimePlayedUtc.Year >= 2005 ? g.LastTimePlayedUtc.ToLocalTime().Year : 0);
+                        return attrYear == year;
+                    })
+                    .ToList();
+
+                long estMins = attributedGames.Sum(g => (long)(g.MinutesPlayed ?? 0));
+                var topPlayedYear = attributedGames
+                    .OrderByDescending(g => g.MinutesPlayed ?? 0)
+                    .Take(5)
+                    .Select(g => new TopPlayedGameDto
+                    {
+                        AppId = g.AppId,
+                        NameEn = g.NameEn,
+                        NameZh = g.NameZh,
+                        HeaderImage = string.IsNullOrWhiteSpace(g.HeaderImage) ? LocalSteamService.BuildCdnHeaderUrl(g.AppId) : g.HeaderImage,
+                        MinutesPlayed = g.MinutesPlayed ?? 0,
+                        CurrentAchievements = g.CurrentAchievements,
+                        TotalAchievements = g.TotalAchievements,
+                        ProgressPercentage = g.ProgressPercentage,
+                        IsCompleted100 = g.IsCompleted100
+                    })
+                    .ToList();
+
+                YearlyTopGameDto? topAchGame = null;
+                if (achByApp.Count > 0)
+                {
+                    var best = achByApp.OrderByDescending(kv => kv.Value).First();
+                    if (gameById.TryGetValue(best.Key, out var bg))
+                    {
+                        topAchGame = new YearlyTopGameDto
+                        {
+                            AppId = bg.AppId,
+                            NameEn = bg.NameEn,
+                            NameZh = bg.NameZh,
+                            HeaderImage = string.IsNullOrWhiteSpace(bg.HeaderImage) ? LocalSteamService.BuildCdnHeaderUrl(bg.AppId) : bg.HeaderImage,
+                            AchievementsInYear = best.Value,
+                            IsCompleted100 = bg.IsCompleted100
+                        };
+                    }
+                }
+
+                yearlyRecaps.Add(new YearlyRecapDto
+                {
+                    Year = year,
+                    AchievementsUnlocked = yearUnlocks.Count + uncachedYearAch,
+                    PerfectCompleted = yearCompletedGames.Count,
+                    GamesPlayedCount = activeYearAppIds.Count,
+                    EstimatedMinutesPlayed = estMins,
+                    BusiestMonth = busiestMonth,
+                    BusiestMonthCount = busiestMonthCount,
+                    LongestStreakDays = longestStreak,
+                    MonthlyCounts = yearMonths,
+                    RarestUnlock = yearRarest,
+                    TopAchievementsGame = topAchGame,
+                    TopPlayedGames = topPlayedYear,
+                    CompletedGames = yearCompletedGames
+                });
+            }
+
+            int[] milestones = { 5, 10, 25, 50, 100, 150, 200, 250, 300, 400, 500, 750, 1000 };
+            int nextMilestone = milestones.FirstOrDefault(m => m > perfect.Count);
+            if (nextMilestone == 0) nextMilestone = ((perfect.Count / 100) + 1) * 100;
+
             return new StatsOverviewDto
             {
                 TotalGames = activeGames.Count,
@@ -474,15 +721,20 @@ public sealed class LocalCacheService
                 PerfectGames = perfect.Count,
                 EligiblePerfectGames = eligiblePerfect.Count,
                 ProfileLimitedPerfectGames = limitedPerfect.Count,
+                NextPerfectMilestone = nextMilestone,
                 InProgressGames = inProgress.Count,
                 IgnoredGames = _doc.Games.Count(g => g.IsIgnored),
                 TotalUnlockedAchievements = withAch.Sum(g => g.CurrentAchievements),
                 TotalMinutesPlayed = activeGames.Sum(g => g.MinutesPlayed ?? 0),
                 AvgCompletionRate = avgPct,
                 CachedDetailGamesCount = cachedDetailGames,
+                UncachedPlayedGamesCount = uncachedPlayedGames,
                 RecentUnlocks = recentUnlocks,
                 RarestUnlocks = rarestUnlocks,
-                MonthlyActivity = monthly
+                CompletedTimeline = completedTimeline,
+                TopPlayedAllTime = topPlayedAllTime,
+                MonthlyActivity = monthly,
+                YearlyRecaps = yearlyRecaps
             };
         }
     }

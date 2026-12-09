@@ -138,7 +138,10 @@
             <p id="lostBannerSub">这些游戏已掉出 100% 全成就状态，点击立即筛选查漏补缺。</p>
           </div>
         </div>
-        <button id="jumpLostFilterBtn" class="btn btn-danger-soft" data-i18n="banner.lostJumpBtn">立即查看</button>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+          <button id="jumpLostFilterBtn" class="btn btn-danger-soft" data-i18n="banner.lostJumpBtn">立即查看</button>
+          <button id="dismissLostBannerBtn" class="btn btn-ghost btn-sm" data-i18n-title="banner.dismissLostTitle" title="暂时隐藏本次提醒">✕</button>
+        </div>
       </section>
 
       <!-- Optional Cloud Upgrade Hint -->
@@ -283,7 +286,7 @@
       </div>
     </main>
 
-    <!-- Statistics & Unlock Timeline View -->
+    <!-- Statistics & Yearly Recap View -->
     <main id="statsView" class="library-view hidden">
       <section class="local-hero-bar">
         <div>
@@ -291,6 +294,7 @@
           <p class="section-hint" data-i18n="stats.subtitle">基于本地缓存聚合你的全成就进度、个人资料有效全成就、最近解锁时间轴与最稀有成就展柜</p>
         </div>
         <div class="local-hero-actions">
+          <button id="hydrateMissingStatsBtn" class="btn btn-accent-soft btn-sm hidden">⚡ 补齐未缓存明细</button>
           <button id="exportMdBtn" class="btn btn-secondary btn-sm" data-i18n="stats.exportMd">📝 导出 Markdown</button>
           <button id="exportCsvBtn" class="btn btn-secondary btn-sm" data-i18n="stats.exportCsv">📑 导出 CSV</button>
           <button id="refreshStatsBtn" class="btn btn-primary btn-sm" data-i18n="stats.refreshBtn">🔄 刷新统计</button>
@@ -312,17 +316,43 @@
       <section class="stats-two-col">
         <div class="stats-panel">
           <div class="section-header" style="margin-bottom:12px;">
-            <h2 data-i18n="stats.timelineTitle">🕒 最近解锁成就时间线</h2>
+            <div class="section-title-group">
+              <h2 id="statsLeftHeading" data-i18n="stats.perfectTitle">🏆 全成就荣誉时间线</h2>
+              <span id="statsPerfectCountHint" class="section-hint"></span>
+            </div>
+            <div class="segmented-control" id="statsLeftToggle">
+              <button class="seg-btn active" data-left-tab="perfect" data-i18n="stats.tabPerfect">🏆 全成就</button>
+              <button class="seg-btn" data-left-tab="recent" data-i18n="stats.tabRecentUnlocks">🕒 最近解锁</button>
+            </div>
           </div>
           <div id="statsTimelineList" class="timeline-list"></div>
         </div>
 
         <div class="stats-panel">
           <div class="section-header" style="margin-bottom:12px;">
-            <h2 data-i18n="stats.rarestTitle">💎 最稀有已解锁成就展柜</h2>
+            <h2 id="statsShowcaseHeading" data-i18n="stats.rarestTitle">💎 最稀有已解锁成就展柜</h2>
+            <div class="segmented-control" id="statsShowcaseToggle">
+              <button class="seg-btn active" data-showcase="rarest" data-i18n="stats.tabRarest">💎 最稀有</button>
+              <button class="seg-btn" data-showcase="playtime" data-i18n="stats.tabTopPlayed">⏱️ 历史时长</button>
+            </div>
           </div>
           <div id="statsRarestList" class="timeline-list"></div>
         </div>
+      </section>
+
+      <!-- Layer 3: Yearly Recap (My Year on Steam) -->
+      <section class="stats-panel yearly-recap-section">
+        <div class="yearly-header-bar">
+          <div class="section-title-group">
+            <h2 data-i18n="stats.yearlyTitle">🗓️ 历年年度总结 · My Year on Steam</h2>
+            <span class="section-hint" data-i18n="stats.yearlyHint">按年份回顾每一年的解锁成就、全成就荣誉墙、最肝月份、最长连击与时长榜</span>
+          </div>
+          <div class="yearly-header-controls">
+            <div id="yearlyPills" class="yearly-pills"></div>
+            <button id="exportYearPngBtn" class="btn btn-accent-soft btn-sm" data-i18n="stats.exportYearPng">📸 导出年度战绩图</button>
+          </div>
+        </div>
+        <div id="yearlyRecapBody"></div>
       </section>
     </main>
 
@@ -347,6 +377,7 @@
         <div class="detail-hero-info">
           <div class="detail-title-row">
             <h1 id="detailTitlePrimary">--</h1>
+            <button id="copyDetailTitleBtn" class="copy-title-btn" data-i18n-title="detail.copyTitleTooltip" title="复制游戏名称以便查询攻略">📋 <span data-i18n="detail.copyTitle">复制</span></button>
             <span id="detailStatusBadge" class="status-badge"></span>
           </div>
           <p id="detailTitleSecondary" class="detail-subtitle"></p>
@@ -432,12 +463,23 @@
 
     <!-- Settings Modal -->
     <div id="settingsModal" class="modal-backdrop hidden">
-      <div class="modal-card">
+      <div class="modal-card modal-card-wide">
         <div class="modal-header">
-          <h3 data-i18n="settings.title">⚙️ 设置与账号管理</h3>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <h3 data-i18n="settings.title">⚙️ 设置与账号管理</h3>
+            <span id="settingsHeaderVersionBadge" class="version-pill">v1.1.0</span>
+          </div>
           <button id="closeSettingsBtn" class="icon-close">✕</button>
         </div>
-        <div class="modal-body">
+
+        <div class="modal-tabs" id="settingsTabs" role="tablist">
+          <button class="modal-tab active" data-settings-tab="general" data-i18n="settings.tabGeneral">⚙️ 常规设置</button>
+          <button class="modal-tab" data-settings-tab="help" data-i18n="settings.tabHelp">📖 使用帮助</button>
+          <button class="modal-tab" data-settings-tab="about" data-i18n="settings.tabAbout">ℹ️ 关于与更新日志</button>
+        </div>
+
+        <div class="modal-body" id="settingsModalBody">
+          <div id="settingsTabGeneral" class="settings-tab-panel">
           <div class="setting-row">
             <div>
               <strong data-i18n="settings.languageTitle">界面显示语言</strong>
@@ -543,6 +585,10 @@
             </div>
             <button id="logoutBtn" class="btn btn-danger-soft btn-sm" data-i18n="settings.logoutBtn">切换/退出</button>
           </div>
+          </div>
+
+          <div id="settingsTabHelp" class="settings-tab-panel hidden"></div>
+          <div id="settingsTabAbout" class="settings-tab-panel hidden"></div>
         </div>
       </div>
     </div>

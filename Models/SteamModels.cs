@@ -205,6 +205,7 @@ public sealed class LocalInstalledSteamGameDto
 
 public sealed class AppBootstrapDto
 {
+    public string AppVersion { get; set; } = "1.1.0";
     public bool IsConnected { get; set; }
     public bool HasCloudAuth { get; set; }
     public string AuthMode { get; set; } = "local";
@@ -256,6 +257,59 @@ public sealed class MonthlyActivityDto
     public int Count { get; set; }
 }
 
+public sealed class CompletedGameStatDto
+{
+    public int AppId { get; set; }
+    public string NameEn { get; set; } = "";
+    public string NameZh { get; set; } = "";
+    public string HeaderImage { get; set; } = "";
+    public int TotalAchievements { get; set; }
+    public int? MinutesPlayed { get; set; }
+    public string CompletedAtUtc { get; set; } = "";
+    public bool IsExactTimestamp { get; set; }
+    public bool IsProfileLimited { get; set; }
+}
+
+public sealed class TopPlayedGameDto
+{
+    public int AppId { get; set; }
+    public string NameEn { get; set; } = "";
+    public string NameZh { get; set; } = "";
+    public string HeaderImage { get; set; } = "";
+    public int MinutesPlayed { get; set; }
+    public int CurrentAchievements { get; set; }
+    public int TotalAchievements { get; set; }
+    public double ProgressPercentage { get; set; }
+    public bool IsCompleted100 { get; set; }
+}
+
+public sealed class YearlyTopGameDto
+{
+    public int AppId { get; set; }
+    public string NameEn { get; set; } = "";
+    public string NameZh { get; set; } = "";
+    public string HeaderImage { get; set; } = "";
+    public int AchievementsInYear { get; set; }
+    public bool IsCompleted100 { get; set; }
+}
+
+public sealed class YearlyRecapDto
+{
+    public int Year { get; set; }
+    public int AchievementsUnlocked { get; set; }
+    public int PerfectCompleted { get; set; }
+    public int GamesPlayedCount { get; set; }
+    public long EstimatedMinutesPlayed { get; set; }
+    public int BusiestMonth { get; set; }
+    public int BusiestMonthCount { get; set; }
+    public int LongestStreakDays { get; set; }
+    public int[] MonthlyCounts { get; set; } = new int[12];
+    public TimelineAchievementDto? RarestUnlock { get; set; }
+    public YearlyTopGameDto? TopAchievementsGame { get; set; }
+    public List<TopPlayedGameDto> TopPlayedGames { get; set; } = new();
+    public List<CompletedGameStatDto> CompletedGames { get; set; } = new();
+}
+
 public sealed class StatsOverviewDto
 {
     public int TotalGames { get; set; }
@@ -263,13 +317,18 @@ public sealed class StatsOverviewDto
     public int PerfectGames { get; set; }
     public int EligiblePerfectGames { get; set; }
     public int ProfileLimitedPerfectGames { get; set; }
+    public int NextPerfectMilestone { get; set; }
     public int InProgressGames { get; set; }
     public int IgnoredGames { get; set; }
     public int TotalUnlockedAchievements { get; set; }
     public int TotalMinutesPlayed { get; set; }
     public double AvgCompletionRate { get; set; }
     public int CachedDetailGamesCount { get; set; }
+    public int UncachedPlayedGamesCount { get; set; }
     public List<TimelineAchievementDto> RecentUnlocks { get; set; } = new();
     public List<TimelineAchievementDto> RarestUnlocks { get; set; } = new();
+    public List<CompletedGameStatDto> CompletedTimeline { get; set; } = new();
+    public List<TopPlayedGameDto> TopPlayedAllTime { get; set; } = new();
     public List<MonthlyActivityDto> MonthlyActivity { get; set; } = new();
+    public List<YearlyRecapDto> YearlyRecaps { get; set; } = new();
 }

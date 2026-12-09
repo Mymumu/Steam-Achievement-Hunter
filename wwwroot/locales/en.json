@@ -343,5 +343,21 @@
   "error.ERR_TRANSLATOR_KEY_MISSING": "Selected translation provider is missing an API Key. Configure it in Settings.",
   "error.ERR_TRANSLATOR_API_FAILED": "Translation API request failed. Check your API key, endpoint, or network.",
   "error.ERR_STEAM_API_HTTP": "Steam API request failed. Please try again later.",
-  "error.ERR_UNKNOWN_ACTION": "Unknown action."
+  "error.ERR_UNKNOWN_ACTION": "Unknown action.",
+  "badge.lastViewed": "Last Viewed",
+  "banner.dismissLostTitle": "Dismiss this alert until another game drops below 100%",
+  "detail.copyTitle": "Copy",
+  "detail.copyTitleTooltip": "Copy game title for guide search",
+  "stats.perfectTitle": "🏆 100% Perfect Completions",
+  "stats.tabPerfect": "🏆 Perfects",
+  "stats.tabRecentUnlocks": "🕒 Recent",
+  "stats.tabRarest": "💎 Rarest",
+  "stats.tabTopPlayed": "⏱️ Most Played",
+  "stats.topPlayedTitle": "⏱️ All-Time Most Played Top 15",
+  "stats.yearlyTitle": "🗓️ Yearly Recaps · My Year on Steam",
+  "stats.yearlyHint": "Browse each year's unlocked achievements, 100% trophy wall, busiest month, longest streak & Top 5 played",
+  "stats.exportYearPng": "📸 Export Recap PNG",
+  "settings.tabGeneral": "⚙️ General",
+  "settings.tabHelp": "📖 Help Guide",
+  "settings.tabAbout": "ℹ️ About & Changelog"
 }

@@ -68,8 +68,13 @@ public partial class MainWindow : Window
         var conv = new System.Windows.Media.BrushConverter();
         var brush = (System.Windows.Media.Brush)conv.ConvertFromString(bgHex)!;
         Background = brush;
+        RootGrid.Background = brush;
         SplashOverlay.Background = brush;
+        SplashIconRing.Background = (System.Windows.Media.Brush)conv.ConvertFromString(isDark ? "#132438" : "#E5F1FC")!;
+        SplashIconRing.BorderBrush = (System.Windows.Media.Brush)conv.ConvertFromString(isDark ? "#255480" : "#9ECAEF")!;
         SplashTitle.Foreground = (System.Windows.Media.Brush)conv.ConvertFromString(isDark ? "#E6F1FB" : "#101E2C")!;
+        SplashSubtitle.Foreground = (System.Windows.Media.Brush)conv.ConvertFromString(isDark ? "#6C8AA8" : "#56728E")!;
+        SplashProgress.Background = (System.Windows.Media.Brush)conv.ConvertFromString(isDark ? "#172738" : "#D8E6F2")!;
         SplashStatus.Foreground = (System.Windows.Media.Brush)conv.ConvertFromString(isDark ? "#7D98B3" : "#4E6882")!;
         WebView.DefaultBackgroundColor = isDark
             ? System.Drawing.Color.FromArgb(255, 11, 18, 27)
@@ -85,8 +90,22 @@ public partial class MainWindow : Window
 
             SplashStatus.Text = "正在初始化 WebView2...";
             Directory.CreateDirectory(_webViewDataDir);
-            var env = await CoreWebView2Environment.CreateAsync(null, _webViewDataDir);
-            await WebView.EnsureCoreWebView2Async(env);
+            CoreWebView2Environment env;
+            try
+            {
+                env = await CoreWebView2Environment.CreateAsync(null, _webViewDataDir);
+                await WebView.EnsureCoreWebView2Async(env);
+            }
+            catch (Exception wvEx) when (
+                wvEx.HResult == unchecked((int)0x800700AA) ||
+                wvEx.Message.Contains("0x800700AA", StringComparison.OrdinalIgnoreCase) ||
+                wvEx.Message.Contains("in use", StringComparison.OrdinalIgnoreCase))
+            {
+                var fallbackDir = Path.Combine(_appDataDir, $"WebView2_s{Environment.ProcessId}");
+                Directory.CreateDirectory(fallbackDir);
+                env = await CoreWebView2Environment.CreateAsync(null, fallbackDir);
+                await WebView.EnsureCoreWebView2Async(env);
+            }
 
             var core = WebView.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = true;
@@ -120,6 +139,7 @@ public partial class MainWindow : Window
             };
             core.NavigationCompleted += (_, _) =>
             {
+                WebView.Visibility = Visibility.Visible;
                 SplashOverlay.Visibility = Visibility.Collapsed;
             };
 

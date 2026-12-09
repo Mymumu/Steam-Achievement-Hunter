@@ -343,5 +343,21 @@
   "error.ERR_TRANSLATOR_KEY_MISSING": "当前所选翻译引擎尚未配置 API Key，请在「⚙️ 设置 → 自动翻译引擎配置」中填写。",
   "error.ERR_TRANSLATOR_API_FAILED": "翻译接口请求失败，请检查 API Key、接口地址或网络连通性。",
   "error.ERR_STEAM_API_HTTP": "Steam API 请求失败，请稍后重试。",
-  "error.ERR_UNKNOWN_ACTION": "未知操作。"
+  "error.ERR_UNKNOWN_ACTION": "未知操作。",
+  "badge.lastViewed": "刚刚查看",
+  "banner.dismissLostTitle": "暂时隐藏本次提醒（有新游戏掉出 100% 时会自动重新提示）",
+  "detail.copyTitle": "复制",
+  "detail.copyTitleTooltip": "复制游戏名称以便查询攻略",
+  "stats.perfectTitle": "🏆 全成就荣誉时间线",
+  "stats.tabPerfect": "🏆 全成就",
+  "stats.tabRecentUnlocks": "🕒 最近解锁",
+  "stats.tabRarest": "💎 最稀有",
+  "stats.tabTopPlayed": "⏱️ 历史时长",
+  "stats.topPlayedTitle": "⏱️ 历史游玩时长 Top 15",
+  "stats.yearlyTitle": "🗓️ 历年年度总结 · My Year on Steam",
+  "stats.yearlyHint": "按年份回顾每一年的解锁成就、全成就荣誉墙、最肝月份、最长连击与时长榜",
+  "stats.exportYearPng": "📸 导出年度战绩图",
+  "settings.tabGeneral": "⚙️ 常规设置",
+  "settings.tabHelp": "📖 使用帮助",
+  "settings.tabAbout": "ℹ️ 关于与更新日志"
 }

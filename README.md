@@ -29,14 +29,15 @@ A fast, lightweight, open-source Windows desktop app crafted specifically for **
   - Opens every game in **English** by default (ideal for searching SteamHunters / Steam Guides / Google), with one-click toggle to **Simplified Chinese** or **Bilingual stacked view**.
   - Reveals **Hidden Achievement** unlock conditions from Steam Schema + shows **Global Unlock Rarity (`%`)**.
   - Supports **Built-in Free Translation** (Google GTX + MyMemory), **DeepL API** (`:fx` Free & Pro), and **OpenAI-Compatible APIs** (GPT / DeepSeek / Ollama).
-- **📊 Statistics Dashboard, Unlock Timeline & Report Export**
-  - Dedicated **Stats** tab with KPI breakdown, 12-month unlock activity chart, recent achievement unlock timeline, rarest unlocked showcase, and one-click **Markdown / CSV** export.
+- **📊 Statistics Dashboard, 100% Hall of Fame & "My Year on Steam" Recaps**
+  - Dedicated **Stats** tab with KPI milestones, 12-month unlock trend, **100% Perfect Completions Timeline** / Recent Unlocks toggle, **Rarest Achievements** / **All-Time Most Played Top 15** showcase, and one-click **Markdown / CSV** export.
+  - **🗓️ Yearly Recaps (`My Year on Steam`)**: browse each year's unlocked achievements, 100% trophy wall, 12-month mini chart, busiest month, longest consecutive unlock streak, rarest unlock, Top 5 played games, and one-click **📸 Export Recap PNG** poster!
 - **💿 Local Installed Steam Library + Launch & Uninstall**
   - Scans all Steam library drives, displays disk space (highlighting total reclaimable space on 100% Perfect games!), supports one-click **Play**, **Open Install Folder**, and **Uninstall via Steam** (button + right-click context menu).
-- **🚀 60fps Large-Library Scrolling, Dark/Light Themes & Extensible i18n**
-  - Progressive chunked rendering smoothly handles libraries of 1,500–5,000+ games.
-  - Dark & Light themes synchronized with native Windows DWM title bar colors.
-  - Built-in **English** and **简体中文** UI, plus zero-code drop-in JSON locale packs!
+- **🛡️ Smart Network Resilience, Polish & Extensible i18n**
+  - **Dead-Proxy Auto-Fallback (`ResilientHttpHandler`)**: respects working system proxies (Clash/v2rayN), but automatically falls back to direct connection if a stale local loopback proxy stops listening.
+  - Branded animated splash screen, PerMonitorV2 HiDPI manifest, WebView2 file-lock fallback, exact scroll position & last-viewed highlight on return, one-click copy game title, smart dismissible DLC alert banner, and responsive portrait/narrow secondary monitor layout.
+  - Progressive chunked rendering (60fps on 1,500–5,000+ games), Dark/Light themes with native Windows DWM titlebar sync, and built-in **English** + **简体中文** UI with zero-code JSON locale packs!
 
 ---
 
