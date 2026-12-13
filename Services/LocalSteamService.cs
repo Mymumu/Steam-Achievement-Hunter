@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
+#if WINDOWS
 using Microsoft.Win32;
+#endif
 using SteamAchievementHunter.Models;
 
 namespace SteamAchievementHunter.Services;
@@ -38,6 +40,9 @@ public sealed class LocalSteamService
 
     public string GetSteamInstallPath()
     {
+#if !WINDOWS
+        return "";
+#else
         if (!string.IsNullOrEmpty(_cachedSteamPath) && Directory.Exists(_cachedSteamPath))
             return _cachedSteamPath;
 
@@ -82,6 +87,7 @@ public sealed class LocalSteamService
         }
 
         return "";
+#endif
     }
 
     public string GetLibraryCachePath()
@@ -94,6 +100,7 @@ public sealed class LocalSteamService
 
     public uint GetActiveProcessSteamId32()
     {
+#if WINDOWS
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\ActiveProcess");
@@ -102,6 +109,7 @@ public sealed class LocalSteamService
             if (raw is uint u && u > 0) return u;
         }
         catch { }
+#endif
         return 0;
     }
 
@@ -674,25 +682,30 @@ public sealed class LocalSteamService
     public static void LaunchSteamGame(int appId)
     {
         if (appId <= 0) throw new AppErrorException("ERR_INVALID_APPID");
+#if WINDOWS
         Process.Start(new ProcessStartInfo
         {
             FileName = $"steam://rungameid/{appId}",
             UseShellExecute = true
         });
+#endif
     }
 
     public static void UninstallSteamGame(int appId)
     {
         if (appId <= 0) throw new AppErrorException("ERR_INVALID_APPID");
+#if WINDOWS
         Process.Start(new ProcessStartInfo
         {
             FileName = $"steam://uninstall/{appId}",
             UseShellExecute = true
         });
+#endif
     }
 
     public static void OpenInstallFolder(string installPath)
     {
+#if WINDOWS
         if (string.IsNullOrWhiteSpace(installPath) || !Directory.Exists(installPath))
             throw new AppErrorException("ERR_FOLDER_MISSING");
 
@@ -701,5 +714,6 @@ public sealed class LocalSteamService
             FileName = installPath,
             UseShellExecute = true
         });
+#endif
     }
 }

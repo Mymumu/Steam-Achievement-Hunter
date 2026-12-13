@@ -5,6 +5,15 @@ using SteamAchievementHunter.Models;
 
 namespace SteamAchievementHunter.Services;
 
+public sealed class PlatformHostOptions
+{
+    public string Platform { get; init; } = "windows";
+    public bool SupportsLocalGames { get; init; } = true;
+    public Action<string>? OpenExternalUrl { get; init; }
+    public Action<string>? RevealOrShareFile { get; init; }
+    public Action<string>? OpenFolder { get; init; }
+}
+
 public sealed class AppController
 {
     public const string CurrentAppVersion = "1.2.0";
@@ -17,6 +26,7 @@ public sealed class AppController
     private readonly Func<Task<(bool Success, string? SteamId64, string? AccessToken, string? Error)>> _showSteamLoginDialog;
     private readonly Action<string, object?> _emitEvent;
     private readonly string _appDataDir;
+    private readonly PlatformHostOptions _platform;
 
     private CancellationTokenSource? _hydrationCts;
 
@@ -24,16 +34,19 @@ public sealed class AppController
         string appDataDir,
         LocalSteamService localSteam,
         Func<Task<(bool Success, string? SteamId64, string? AccessToken, string? Error)>> showSteamLoginDialog,
-        Action<string, object?> emitEvent)
+        Action<string, object?> emitEvent,
+        PlatformHostOptions? platformOptions = null)
     {
         _appDataDir = appDataDir;
         _localSteam = localSteam;
+        DataProtectionHelper.Initialize(appDataDir);
         _auth = new SteamAuthService(appDataDir);
         _api = new SteamApiService();
         _cache = new LocalCacheService(appDataDir);
         _translatorConfig = new TranslatorConfigService(appDataDir);
         _showSteamLoginDialog = showSteamLoginDialog;
         _emitEvent = emitEvent;
+        _platform = platformOptions ?? new PlatformHostOptions();
     }
 
     public async Task<object?> HandleRequestAsync(string action, JsonElement? payload)
@@ -82,15 +95,25 @@ public sealed class AppController
 
     private async Task<AppBootstrapDto> BootstrapAsync()
     {
-        var installedTask = Task.Run(() => _localSteam.ScanInstalledGames());
-        var localAccountsTask = Task.Run(() => _localSteam.DetectLocalAccounts());
-        await Task.WhenAll(installedTask, localAccountsTask);
+        List<LocalInstalledSteamGameDto> installed;
+        List<LocalSteamAccountDto> localAccounts;
+        if (_platform.SupportsLocalGames)
+        {
+            var installedTask = Task.Run(() => _localSteam.ScanInstalledGames());
+            var localAccountsTask = Task.Run(() => _localSteam.DetectLocalAccounts());
+            await Task.WhenAll(installedTask, localAccountsTask);
+            installed = installedTask.Result;
+            localAccounts = localAccountsTask.Result;
+        }
+        else
+        {
+            installed = new List<LocalInstalledSteamGameDto>();
+            localAccounts = new List<LocalSteamAccountDto>();
+        }
 
-        var installed = installedTask.Result;
-        var localAccounts = localAccountsTask.Result;
         var session = _auth.CurrentSession;
 
-        // Zero-friction UX: if no saved session yet, automatically connect to the detected active local Steam account!
+        // Zero-friction UX on Windows: if no saved session yet, auto-connect to detected active local Steam account
         if (session == null && localAccounts.Count > 0)
         {
             var primary = localAccounts[0];
@@ -107,10 +130,13 @@ public sealed class AppController
         {
             return new AppBootstrapDto
             {
+                AppVersion = CurrentAppVersion,
+                Platform = _platform.Platform,
+                SupportsLocalGames = _platform.SupportsLocalGames,
                 IsConnected = false,
                 HasCloudAuth = false,
                 AuthMode = "none",
-                SteamInstallPath = _localSteam.GetSteamInstallPath(),
+                SteamInstallPath = _platform.SupportsLocalGames ? _localSteam.GetSteamInstallPath() : "",
                 CachePath = _appDataDir,
                 LocalAccounts = localAccounts,
                 InstalledGames = installed
@@ -133,10 +159,12 @@ public sealed class AppController
         return new AppBootstrapDto
         {
             AppVersion = CurrentAppVersion,
+            Platform = _platform.Platform,
+            SupportsLocalGames = _platform.SupportsLocalGames,
             IsConnected = true,
             HasCloudAuth = _auth.HasCloudAuth,
             AuthMode = session.AuthMode,
-            SteamInstallPath = _localSteam.GetSteamInstallPath(),
+            SteamInstallPath = _platform.SupportsLocalGames ? _localSteam.GetSteamInstallPath() : "",
             Profile = profile,
             LastSyncUtc = doc.LastFullLibrarySyncUtc == DateTimeOffset.MinValue ? "" : doc.LastFullLibrarySyncUtc.ToString("O"),
             CachePath = _cache.CurrentCachePath,
@@ -345,11 +373,13 @@ public sealed class AppController
         return new AppBootstrapDto
         {
             AppVersion = CurrentAppVersion,
+            Platform = _platform.Platform,
+            SupportsLocalGames = _platform.SupportsLocalGames,
             IsConnected = true,
             HasCloudAuth = _auth.HasCloudAuth,
             AuthMode = session.AuthMode,
             AuthError = cloudWarning,
-            SteamInstallPath = _localSteam.GetSteamInstallPath(),
+            SteamInstallPath = _platform.SupportsLocalGames ? _localSteam.GetSteamInstallPath() : "",
             Profile = profile,
             LastSyncUtc = doc.LastFullLibrarySyncUtc == DateTimeOffset.MinValue ? "" : doc.LastFullLibrarySyncUtc.ToString("O"),
             CachePath = _cache.CurrentCachePath,
@@ -581,16 +611,7 @@ public sealed class AppController
         var fullPath = Path.Combine(exportsDir, safeName);
         File.WriteAllBytes(fullPath, bytes);
 
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = "explorer.exe",
-                Arguments = $"/select,\"{fullPath}\"",
-                UseShellExecute = true
-            });
-        }
-        catch { }
+        RevealOrShareExportedFile(fullPath);
 
         return new { filePath = fullPath, fileName = safeName };
     }
@@ -605,18 +626,30 @@ public sealed class AppController
         var fullPath = Path.Combine(exportsDir, fileName);
         File.WriteAllText(fullPath, content, System.Text.Encoding.UTF8);
 
+        RevealOrShareExportedFile(fullPath);
+
+        return new { filePath = fullPath, fileName, content };
+    }
+
+    private void RevealOrShareExportedFile(string fullPath)
+    {
         try
         {
+            if (_platform.RevealOrShareFile != null)
+            {
+                _platform.RevealOrShareFile(fullPath);
+                return;
+            }
+#if WINDOWS
             Process.Start(new ProcessStartInfo
             {
                 FileName = "explorer.exe",
                 Arguments = $"/select,\"{fullPath}\"",
                 UseShellExecute = true
             });
+#endif
         }
         catch { }
-
-        return new { filePath = fullPath, fileName, content };
     }
 
     private async Task<object> HydrateRecentGamesAsync(int count)
@@ -707,20 +740,34 @@ public sealed class AppController
         return new { ok = true };
     }
 
-    private static object OpenExternalUrl(string url)
+    private object OpenExternalUrl(string url)
     {
+        if (_platform.OpenExternalUrl != null)
+        {
+            _platform.OpenExternalUrl(url);
+            return new { ok = true };
+        }
+#if WINDOWS
         MainWindow.OpenExternalUrl(url);
+#endif
         return new { ok = true };
     }
 
     private object OpenCacheFolder()
     {
         Directory.CreateDirectory(_appDataDir);
+        if (_platform.OpenFolder != null)
+        {
+            _platform.OpenFolder(_appDataDir);
+            return new { ok = true };
+        }
+#if WINDOWS
         Process.Start(new ProcessStartInfo
         {
             FileName = _appDataDir,
             UseShellExecute = true
         });
+#endif
         return new { ok = true };
     }
 

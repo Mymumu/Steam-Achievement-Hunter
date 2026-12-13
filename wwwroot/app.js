@@ -68,6 +68,8 @@
   // --- Application State ---
   const state = {
     appVersion: '1.2.0',
+    platform: window.__SAH_PLATFORM || 'windows',
+    supportsLocalGames: (window.__SAH_PLATFORM || 'windows') === 'windows',
     isConnected: false,
     hasCloudAuth: false,
     authMode: 'local',
@@ -176,6 +178,7 @@
   }
 
   function refreshAllDynamicText() {
+    applyPlatformCapabilities();
     applyTheme(state.theme, false);
     renderLanguageSelector();
     renderLocalAccountsOnLogin();
@@ -444,7 +447,11 @@
   function handleHostEvent(eventName, data) {
     if (eventName === 'syncProgress') {
       const msg = translateSyncProgress(data);
-      if (msg) $('syncStatusText').textContent = msg;
+      if (msg) {
+        $('syncStatusText').textContent = msg;
+        const loginDetail = $('loginProgressDetail');
+        if (loginDetail) loginDetail.textContent = msg;
+      }
     } else if (eventName === 'gameUpdated' && data?.appId) {
       const idx = state.games.findIndex((g) => g.appId === data.appId);
       if (idx >= 0) {
@@ -463,11 +470,68 @@
     }
   }
 
+  function applyPlatformCapabilities() {
+    const isAndroid = state.platform === 'android';
+    const isIos = state.platform === 'ios';
+    const isMobile = isAndroid || isIos;
+    const supportsLocal = !!state.supportsLocalGames;
+
+    document.body.classList.toggle('platform-mobile', isMobile);
+    document.body.classList.toggle('platform-android', isAndroid);
+    document.body.classList.toggle('no-local-games', !supportsLocal);
+
+    const localNav = document.querySelector('#mainNavTabs .nav-tab[data-nav="local"]');
+    if (localNav) localNav.classList.toggle('hidden', !supportsLocal);
+
+    const installedPill = document.querySelector('#libraryFilterPills .pill[data-filter="installed"]');
+    if (installedPill) installedPill.classList.toggle('hidden', !supportsLocal);
+
+    if (!supportsLocal) {
+      $('loginLocalHint')?.classList.add('hidden');
+      $('localAccountsBox')?.classList.add('hidden');
+      $('settingsLocalSwitchRow')?.classList.add('hidden');
+      if (state.activeTab === 'local') state.activeTab = 'tracker';
+      if (state.libraryFilter === 'installed') state.libraryFilter = 'all';
+    }
+
+    if (isMobile) {
+      $('openLocalesDirBtn')?.classList.add('hidden');
+      $('openCacheDirBtn')?.classList.add('hidden');
+      const backBtn = $('backToLibraryBtn');
+      if (backBtn) {
+        backBtn.textContent = isChineseUi() ? '← 返回游戏库' : '← Back';
+      }
+    }
+  }
+
+  window.__sahHandleHardwareBack = function () {
+    const modal = $('settingsModal');
+    if (modal && !modal.classList.contains('hidden')) {
+      modal.classList.add('hidden');
+      return true;
+    }
+    const detail = $('detailView');
+    if (detail && !detail.classList.contains('hidden')) {
+      returnFromDetailView();
+      return true;
+    }
+    if (state.activeTab !== 'tracker') {
+      if (state.isConnected || state.games.length > 0) {
+        showLibraryView();
+      } else {
+        showLoginView();
+      }
+      return true;
+    }
+    return false;
+  };
+
   // --- Bootstrap ---
   async function bootstrap() {
     try {
       await window.I18n.init(invokeHost);
       renderLanguageSelector();
+      applyPlatformCapabilities();
       applyTheme(state.theme, false);
 
       const data = await invokeHost('bootstrap');
@@ -495,20 +559,26 @@
       const vBadge = $('settingsHeaderVersionBadge');
       if (vBadge) vBadge.textContent = `v${state.appVersion}`;
     }
+    if (data.platform) state.platform = data.platform;
+    if (typeof data.supportsLocalGames === 'boolean') {
+      state.supportsLocalGames = data.supportsLocalGames;
+    }
+    applyPlatformCapabilities();
+
     state.isConnected = !!data.isConnected;
     state.hasCloudAuth = !!data.hasCloudAuth;
     state.authMode = data.authMode || 'local';
     state.profile = data.profile || null;
     state.lastSyncUtc = data.lastSyncUtc || '';
     state.cachePath = data.cachePath || '';
-    state.localAccounts = Array.isArray(data.localAccounts) ? data.localAccounts : [];
+    state.localAccounts = state.supportsLocalGames && Array.isArray(data.localAccounts) ? data.localAccounts : [];
     state.games = Array.isArray(data.games) ? data.games : [];
     if (Array.isArray(data.installedGames)) {
-      state.installedGames = data.installedGames;
+      state.installedGames = state.supportsLocalGames ? data.installedGames : [];
     }
 
     $('navLocalCount').textContent = String(state.installedGames.length);
-    if (state.installedGames.length > 0) {
+    if (state.supportsLocalGames && state.installedGames.length > 0) {
       $('loginLocalHintText').textContent = t('login.localHintText', { count: state.installedGames.length });
       $('loginLocalHint').classList.remove('hidden');
     } else {
@@ -525,11 +595,12 @@
     if (state.isConnected || state.games.length > 0) {
       renderProfileAndHeader();
       renderLibraryAll();
-      renderLocalLibraryAll();
-      if (state.activeTab === 'local') showLocalGamesView();
+      if (state.supportsLocalGames) renderLocalLibraryAll();
+      if (state.supportsLocalGames && state.activeTab === 'local') showLocalGamesView();
+      else if (state.activeTab === 'stats') showStatsView();
       else showLibraryView();
     } else {
-      if (state.activeTab === 'local') {
+      if (state.supportsLocalGames && state.activeTab === 'local') {
         renderLocalLibraryAll();
         showLocalGamesView();
       } else {
@@ -1487,7 +1558,7 @@
     badge.className = `status-badge ${st.cls}`;
     badge.textContent = st.text;
 
-    const installedMatch = findInstalledMatchForGame(g);
+    const installedMatch = state.supportsLocalGames ? findInstalledMatchForGame(g) : null;
     const playtimeStr = formatPlaytime(g.minutesPlayed, false);
     const playtimeTag = playtimeStr
       ? `<span class="platform-tag" style="color:var(--steam-cyan);font-weight:600;">${esc(t('detail.playtime', { time: playtimeStr }))}</span>`
@@ -2835,10 +2906,18 @@
       }
     });
 
+    function setLoginProgressVisible(visible, detailText = '') {
+      const box = $('loginProgressBox');
+      const detail = $('loginProgressDetail');
+      if (box) box.classList.toggle('hidden', !visible);
+      if (detail) detail.textContent = detailText || '';
+    }
+
     async function startSteamWebLogin(triggerBtn) {
       const errBox = $('loginErrorBox');
       if (errBox) errBox.classList.add('hidden');
       if (triggerBtn) triggerBtn.disabled = true;
+      setLoginProgressVisible(true, t('login.cachingWaiting'));
       try {
         const data = await invokeHost('loginSteamWeb');
         $('settingsModal').classList.add('hidden');
@@ -2852,6 +2931,7 @@
           showToast(err.message, 'error', 4500);
         }
       } finally {
+        setLoginProgressVisible(false);
         if (triggerBtn) triggerBtn.disabled = false;
       }
     }
@@ -2884,6 +2964,7 @@
       const btn = $('manualConnectBtn');
       btn.disabled = true;
       btn.textContent = t('login.connecting');
+      setLoginProgressVisible(true, t('login.cachingWaiting'));
       try {
         const data = apiKey
           ? await invokeHost('loginApiKey', { steamInput, apiKey })
@@ -2894,6 +2975,7 @@
         errBox.textContent = err.message;
         errBox.classList.remove('hidden');
       } finally {
+        setLoginProgressVisible(false);
         btn.disabled = false;
         btn.textContent = t('login.manualConnectBtn');
       }

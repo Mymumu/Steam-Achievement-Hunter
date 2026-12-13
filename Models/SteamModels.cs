@@ -205,7 +205,9 @@ public sealed class LocalInstalledSteamGameDto
 
 public sealed class AppBootstrapDto
 {
-    public string AppVersion { get; set; } = "1.1.0";
+    public string AppVersion { get; set; } = "1.2.0";
+    public string Platform { get; set; } = "windows";
+    public bool SupportsLocalGames { get; set; } = true;
     public bool IsConnected { get; set; }
     public bool HasCloudAuth { get; set; }
     public string AuthMode { get; set; } = "local";

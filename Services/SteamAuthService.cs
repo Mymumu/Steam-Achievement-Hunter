@@ -25,6 +25,7 @@ public sealed class SteamAuthService
     public SteamAuthService(string appDataDir)
     {
         Directory.CreateDirectory(appDataDir);
+        DataProtectionHelper.Initialize(appDataDir);
         _sessionPath = Path.Combine(appDataDir, "steam_session.dat");
         _session = LoadSession();
     }
@@ -119,7 +120,7 @@ public sealed class SteamAuthService
         {
             if (!File.Exists(_sessionPath)) return null;
             var encrypted = File.ReadAllBytes(_sessionPath);
-            var plain = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
+            var plain = DataProtectionHelper.Unprotect(encrypted);
             var json = Encoding.UTF8.GetString(plain);
             return JsonSerializer.Deserialize<PersistedSteamSession>(json, JsonOptions);
         }
@@ -135,7 +136,7 @@ public sealed class SteamAuthService
         {
             var json = JsonSerializer.Serialize(session, JsonOptions);
             var plain = Encoding.UTF8.GetBytes(json);
-            var encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+            var encrypted = DataProtectionHelper.Protect(plain);
             var tmp = _sessionPath + ".tmp";
             File.WriteAllBytes(tmp, encrypted);
             File.Move(tmp, _sessionPath, overwrite: true);

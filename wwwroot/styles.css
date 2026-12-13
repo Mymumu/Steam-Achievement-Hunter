@@ -2360,3 +2360,190 @@ html, body {
   .monthly-chart { gap: 3px; }
   .month-label { font-size: 9px; }
 }
+
+/* First-Login Sync Progress Banner */
+.login-progress-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--steam-cyan-soft);
+  border: 1px solid var(--steam-cyan-border);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.login-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--steam-cyan);
+}
+
+.login-progress-spinner {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--steam-cyan-border);
+  border-top-color: var(--steam-cyan);
+  animation: spin360 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.login-progress-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.login-progress-detail {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  opacity: 0.92;
+}
+
+/* ================================================================
+   Android / Mobile Safe-Area & Touch Optimizations
+   ================================================================ */
+body.platform-mobile {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  overscroll-behavior-y: contain;
+}
+
+body.platform-mobile .topbar {
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right));
+}
+
+body.platform-mobile .library-view,
+body.platform-mobile .detail-view,
+body.platform-mobile .login-view {
+  padding-bottom: calc(28px + env(safe-area-inset-bottom));
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right));
+}
+
+body.platform-mobile .modal-backdrop {
+  padding: calc(12px + env(safe-area-inset-top)) 10px calc(12px + env(safe-area-inset-bottom));
+}
+
+body.platform-mobile .toast-stack {
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  right: 12px;
+  left: 12px;
+  max-width: none;
+}
+
+body.platform-mobile .list-meta-tip {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .filter-pills {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+    padding-bottom: 0;
+  }
+  .filter-pills .pill {
+    flex-shrink: 0;
+    padding: 5px 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .filter-pills .pill-count {
+    font-size: 10.5px;
+    padding: 1px 5px;
+  }
+  .toolbar-controls {
+    gap: 8px;
+  }
+  .toolbar-controls .search-wrap,
+  .ach-search-sort .search-wrap {
+    flex: 1 0 100%;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .ach-search-sort {
+    width: 100%;
+  }
+  .toolbar-controls .select-input,
+  .ach-search-sort .select-input {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .games-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .game-card {
+    padding: 10px;
+    gap: 8px;
+  }
+  .game-card-title {
+    font-size: 13px;
+  }
+  .game-card .status-badge {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+  .detail-nav-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .detail-nav-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .detail-nav-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 12.5px;
+  }
+  .ach-card {
+    padding: 12px;
+    gap: 10px;
+  }
+  .ach-icon-wrap,
+  .ach-icon,
+  .ach-icon-fallback {
+    width: 48px;
+    height: 48px;
+  }
+  .modal-card {
+    max-height: 86vh;
+  }
+  .stats-panel {
+    padding: 13px 12px;
+  }
+  .timeline-list {
+    padding-right: 0;
+  }
+  .timeline-row {
+    gap: 9px;
+    padding: 9px 10px;
+  }
+  .timeline-icon {
+    width: 38px;
+    height: 38px;
+  }
+  .yearly-wall-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+}

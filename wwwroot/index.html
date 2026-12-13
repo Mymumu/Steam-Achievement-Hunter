@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Steam 成就猎人</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -107,6 +107,15 @@
         <div id="loginLocalHint" class="login-local-hint hidden">
           <span id="loginLocalHintText">检测到本机已安装 Steam 游戏</span>
           <button id="loginOpenLocalBtn" class="btn btn-sm btn-secondary" data-i18n="login.openLocalBtn">💿 先看本地游戏库</button>
+        </div>
+
+        <div id="loginProgressBox" class="login-progress-box hidden" role="status" aria-live="polite">
+          <div class="login-progress-head">
+            <span class="login-progress-spinner" aria-hidden="true"></span>
+            <strong data-i18n="login.cachingTitle">首次登录正在同步与缓存游戏库...</strong>
+          </div>
+          <p class="login-progress-hint" data-i18n="login.cachingHint">游戏库存较多时，首次拉取游戏列表、成就进度与中文名可能需要 10~30 秒，请耐心等待（后续打开即可秒开）</p>
+          <div id="loginProgressDetail" class="login-progress-detail"></div>
         </div>
 
         <div id="loginErrorBox" class="error-box hidden"></div>

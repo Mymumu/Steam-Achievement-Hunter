@@ -13,6 +13,7 @@
     <Product>Steam 成就猎人 (Steam Achievement Hunter)</Product>
     <Version>1.2.0</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <DefaultItemExcludes>$(DefaultItemExcludes);SteamAchievementHunter.Android\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
