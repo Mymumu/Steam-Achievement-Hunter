@@ -112,6 +112,10 @@
     statsData: null,
     statsLeftTab: 'perfect', // perfect | recent
     statsShowcaseTab: 'rarest', // rarest | playtime
+    statsCollapsed: (() => {
+      try { return JSON.parse(localStorage.getItem('sah_stats_collapsed') || '{}') || {}; }
+      catch { return {}; }
+    })(),
     selectedRecapYear: null,
     expandedRecapWallYears: new Set(),
     settingsTab: 'general', // general | help | about
@@ -198,6 +202,7 @@
     if (state.activeTab === 'stats' && state.statsData) {
       renderStatsView(state.statsData);
     }
+    applyStatsCollapsedUi();
     if (!$('settingsModal').classList.contains('hidden')) {
       renderSettingsHelpAndAbout();
     }
@@ -632,6 +637,7 @@
     $('localGamesView').classList.add('hidden');
     $('detailView').classList.add('hidden');
     $('statsView').classList.remove('hidden');
+    applyStatsCollapsedUi();
     const signed = state.isConnected || state.games.length > 0;
     $('profilePill').classList.toggle('hidden', !signed);
     $('syncBtn').classList.toggle('hidden', !signed);
@@ -1557,6 +1563,20 @@
   }
 
   // --- Stats Dashboard, 100% Trophy Hall & Yearly Recaps ---
+  function applyStatsCollapsedUi() {
+    document.querySelectorAll('[data-stats-panel]').forEach((panel) => {
+      const key = panel.getAttribute('data-stats-panel');
+      if (!key) return;
+      const collapsed = !!state.statsCollapsed[key];
+      panel.classList.toggle('is-collapsed', collapsed);
+      const btn = panel.querySelector(`[data-collapse-stats="${key}"]`);
+      if (btn) {
+        btn.textContent = collapsed ? t('recent.expand') : t('recent.collapse');
+        btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      }
+    });
+  }
+
   async function loadAndRenderStats() {
     try {
       const data = await invokeHost('getStatsOverview');
@@ -1569,6 +1589,7 @@
 
   function renderStatsView(s) {
     if (!s) return;
+    applyStatsCollapsedUi();
     const zh = isChineseUi();
     const totalHrs = Math.round((s.totalMinutesPlayed || 0) / 60).toLocaleString();
 
@@ -2427,14 +2448,19 @@
 
     try {
       const res = await invokeHost('translateGameAchievements', { appId: reqAppId });
-      state.autoTranslatedApps.add(reqAppId);
       if (!state.activeGame || state.activeGame.appId !== reqAppId) return;
       if (Array.isArray(res.achievements)) {
         state.activeAchievements = res.achievements;
         renderAchievementsList();
       }
+      const stillMissing = state.activeAchievements.filter(achievementNeedsZhTranslation).length;
+      if (stillMissing === 0) {
+        state.autoTranslatedApps.add(reqAppId);
+      }
       if ((res.translatedCount || 0) > 0) {
         showToast(t('toast.autoTranslated', { count: res.translatedCount }), 'success', 2600);
+      } else if (stillMissing > 0) {
+        showToast(t('toast.translateFail', { err: isChineseUi() ? '免费翻译接口暂不可用，可稍后重试或在设置中配置翻译引擎' : 'Free translator temporarily unavailable; retry later or configure an API in Settings' }), 'error', 4500);
       }
     } catch (err) {
       if (state.activeGame?.appId === reqAppId) {
@@ -2811,6 +2837,16 @@
     };
     $('statsTimelineList').addEventListener('click', handleStatsRowClick);
     $('statsRarestList').addEventListener('click', handleStatsRowClick);
+
+    $('statsView').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-collapse-stats]');
+      if (!btn) return;
+      const key = btn.getAttribute('data-collapse-stats');
+      if (!key) return;
+      state.statsCollapsed[key] = !state.statsCollapsed[key];
+      try { localStorage.setItem('sah_stats_collapsed', JSON.stringify(state.statsCollapsed)); } catch {}
+      applyStatsCollapsedUi();
+    });
 
     $('loginOpenLocalBtn').addEventListener('click', () => showLocalGamesView());
     $('localSignInPromptBtn').addEventListener('click', () => showLoginView());
