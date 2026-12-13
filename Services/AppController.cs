@@ -7,7 +7,7 @@ namespace SteamAchievementHunter.Services;
 
 public sealed class AppController
 {
-    public const string CurrentAppVersion = "1.1.0";
+    public const string CurrentAppVersion = "1.2.0";
 
     private readonly SteamAuthService _auth;
     private readonly SteamApiService _api;

@@ -25,10 +25,11 @@ A fast, lightweight, open-source Windows desktop app crafted specifically for **
   - Remembers games you reached 100% Perfect on; if a developer later adds DLC achievements, the app automatically alerts you so nothing slips through the cracks.
 - **🏷️ Steam "Profile Features Limited" Detection**
   - Automatically identifies games marked as *Profile Features Limited* via Steam's official vetted API, with a one-click filter checkbox and separate *Profile-Eligible Perfect Games* counter in the Stats dashboard.
-- **🌐 English-First Achievements · One-Click Bilingual & Custom Translators**
-  - Opens every game in **English** by default (ideal for searching SteamHunters / Steam Guides / Google), with one-click toggle to **Simplified Chinese** or **Bilingual stacked view**.
-  - Reveals **Hidden Achievement** unlock conditions from Steam Schema + shows **Global Unlock Rarity (`%`)**.
-  - Supports **Built-in Free Translation** (Google GTX + MyMemory), **DeepL API** (`:fx` Free & Pro), and **OpenAI-Compatible APIs** (GPT / DeepSeek / Ollama).
+- **🌐 English-First Achievements · Auto-Translate & Multi-Column Grid**
+  - Opens incomplete games directly on the **🔒 Locked** filter (100% Perfect games open on **All**), arranged in a responsive **1 / 2 / 3-column achievement grid** with a one-click grid/list toggle and a global sticky **📌 Pin** game header.
+  - Opens every game in **English** by default; switching to **简体中文** or **Bilingual** instantly displays official Chinese or seamlessly auto-translates and caches missing entries with a minimal 14px loading ring.
+  - Reveals **Hidden Achievement** unlock conditions from Steam Schema + shows **Global Unlock Rarity (`%`)** with inline **Copy** & **🔎 Google Guide** buttons right beside the percentage.
+  - Supports **Built-in Free Translation** (**Microsoft Edge** batch primary + **Google GTX** circuit breaker + **MyMemory** fallback), **DeepL API** (`:fx` Free & Pro), and **OpenAI-Compatible APIs** (GPT / DeepSeek / Ollama).
 - **📊 Statistics Dashboard, 100% Hall of Fame & "My Year on Steam" Recaps**
   - Dedicated **Stats** tab with KPI milestones, 12-month unlock trend, **100% Perfect Completions Timeline** / Recent Unlocks toggle, **Rarest Achievements** / **All-Time Most Played Top 15** showcase, and one-click **Markdown / CSV** export.
   - **🗓️ Yearly Recaps (`My Year on Steam`)**: browse each year's unlocked achievements, 100% trophy wall, 12-month mini chart, busiest month, longest consecutive unlock streak, rarest unlock, Top 5 played games, and one-click **📸 Export Recap PNG** poster!

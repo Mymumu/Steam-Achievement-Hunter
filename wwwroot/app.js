@@ -67,7 +67,7 @@
 
   // --- Application State ---
   const state = {
-    appVersion: '1.1.0',
+    appVersion: '1.2.0',
     isConnected: false,
     hasCloudAuth: false,
     authMode: 'local',
@@ -122,12 +122,16 @@
     activeAchievements: [],
     achLang: 'en', // ALWAYS resets to 'en' when opening a game!
     achFilter: 'all', // all | locked | unlocked | secret | rare
+    achFilterUserTouched: false,
     achSort: 'lockedFirst',
+    achLayout: localStorage.getItem('sah_ach_layout') === 'list' ? 'list' : 'grid',
+    detailHeaderPinned: localStorage.getItem('sah_detail_header_pinned') === '1',
     achSearch: '',
     showSecrets: true,
     revealedSecrets: new Set(),
     isLoadingAch: false,
-    isTranslating: false
+    translatingAppId: 0,
+    autoTranslatedApps: new Set()
   };
 
   const $ = (id) => document.getElementById(id);
@@ -188,6 +192,7 @@
     if (state.activeGame) {
       updateLangButtonsUi();
       renderDetailHero();
+      applyDetailPinUi();
       renderAchievementsList();
     }
     if (state.activeTab === 'stats' && state.statsData) {
@@ -636,13 +641,46 @@
     }
   }
 
+  function syncTopbarHeightVar() {
+    const tb = document.querySelector('.topbar');
+    if (tb) {
+      document.documentElement.style.setProperty('--topbar-height', `${Math.round(tb.getBoundingClientRect().height)}px`);
+    }
+  }
+
+  function applyDetailPinUi() {
+    const pinned = !!state.detailHeaderPinned;
+    const sticky = $('detailHeaderSticky');
+    const btn = $('detailPinBtn');
+    const label = $('detailPinLabel');
+    if (sticky) sticky.classList.toggle('is-pinned', pinned);
+    if (btn) {
+      btn.classList.toggle('is-pinned', pinned);
+      btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+    }
+    if (label) {
+      label.textContent = pinned ? t('detail.pinnedBtn') : t('detail.pinBtn');
+    }
+    if (pinned) syncTopbarHeightVar();
+  }
+
+  function applyAchLayoutUi() {
+    const isList = state.achLayout === 'list';
+    $('achList')?.classList.toggle('is-single-col', isList);
+    $('achLayoutGridBtn')?.classList.toggle('active', !isList);
+    $('achLayoutListBtn')?.classList.toggle('active', isList);
+  }
+
   function showDetailView() {
     $('loginView').classList.add('hidden');
     $('libraryView').classList.add('hidden');
     $('localGamesView').classList.add('hidden');
     $('statsView').classList.add('hidden');
     $('detailView').classList.remove('hidden');
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    syncTopbarHeightVar();
+    applyDetailPinUi();
+    applyAchLayoutUi();
+    setPageScrollTop(0);
   }
 
   async function syncLibrary({ quiet = false } = {}) {
@@ -1350,21 +1388,33 @@
     state.activeGame = game;
     state.activeAchievements = [];
 
-    // ALWAYS default to English when opening a game
+    // ALWAYS default to English when opening a game; smart default to Locked for incomplete games
     if (!forceRefresh) {
       state.achLang = 'en';
-      state.achFilter = 'all';
+      state.achFilterUserTouched = false;
+      const hasLockedHint = !game.isCompleted100 &&
+        game.totalAchievements > 0 &&
+        game.currentAchievements < game.totalAchievements;
+      state.achFilter = hasLockedHint ? 'locked' : 'all';
       state.achSearch = '';
       state.revealedSecrets.clear();
       $('achSearchInput').value = '';
       $('clearAchSearchBtn').classList.add('hidden');
+      $('autoTranslatingBadge')?.classList.add('hidden');
       updateLangButtonsUi();
       updateAchFilterPillsUi();
+    } else {
+      state.autoTranslatedApps.delete(id);
     }
 
     showDetailView();
     renderDetailHero();
     setAchLoading(true);
+    const refreshBtn = $('detailRefreshBtn');
+    if (forceRefresh && refreshBtn) {
+      refreshBtn.classList.add('is-spinning');
+      refreshBtn.disabled = true;
+    }
 
     try {
       const res = await invokeHost('getGameAchievements', { appId: id, forceRefresh });
@@ -1379,10 +1429,17 @@
         if (idx >= 0) state.games[idx] = res.game;
       }
       state.activeAchievements = Array.isArray(res.achievements) ? res.achievements : [];
+      if (!forceRefresh && !state.achFilterUserTouched) {
+        const lockedCount = state.activeAchievements.filter((a) => !a.isUnlocked).length;
+        state.achFilter = (!state.activeGame.isCompleted100 && lockedCount > 0) ? 'locked' : 'all';
+        updateAchFilterPillsUi();
+      }
       renderDetailHero();
-      updateTranslateButtonVisibility();
       updateAchCounts();
       renderAchievementsList();
+      if (state.achLang === 'zh' || state.achLang === 'both') {
+        autoTranslateActiveGameIfNeeded();
+      }
 
       if (forceRefresh) {
         showToast(t('toast.detailRefreshed'), 'success');
@@ -1394,6 +1451,10 @@
       $('achEmptyState').classList.remove('hidden');
     } finally {
       setAchLoading(false);
+      if (refreshBtn) {
+        refreshBtn.classList.remove('is-spinning');
+        refreshBtn.disabled = false;
+      }
     }
   }
 
@@ -1472,7 +1533,6 @@
       ignoreBtn.classList.toggle('hidden', !inHistory);
       ignoreBtn.textContent = g.isIgnored ? t('detail.unignoreBtn') : t('detail.ignoreBtn');
     }
-    $('detailMark100Btn').classList.toggle('hidden', !inHistory || g.isCompleted100 || g.everCompleted100);
 
     const launchBtn = $('detailLaunchBtn');
     launchBtn.classList.toggle('hidden', !installedMatch);
@@ -2132,7 +2192,7 @@
         <ul>
           <li><strong>进行中</strong> 仅包含已解锁 ≥1 个成就但未达 100% 的游戏，自动排除云挂卡 0 成就游戏。</li>
           <li>右键任意游戏卡片（或在详情页顶部）可一键 <strong>忽略</strong>、<strong>启动</strong>、<strong>打开目录</strong> 或通过 Steam <strong>卸载</strong>。</li>
-          <li>点开成就详情默认 <strong>English</strong> 方便查 SteamHunters / Steam 指南，一键秒切简体中文或双语；支持自定义 DeepL / OpenAI 兼容翻译引擎。</li>
+          <li>点开成就详情默认 <strong>English</strong>，切换「简体中文」或「中英双语」时优先显示官方中文，无官方中文则自动调用微软 Edge 批量翻译并缓存；每条成就旁直接提供「复制」与「🔎」Google 攻略搜索。</li>
         </ul>
       </div>
       <div class="help-card">
@@ -2154,7 +2214,7 @@
         <ul>
           <li><strong>In Progress</strong> only counts games with ≥1 unlocked achievement below 100%, filtering out 0-achievement idled games.</li>
           <li>Right-click any game card to launch, open folder, ignore, or uninstall cleanly via Steam.</li>
-          <li>Achievement details open in <strong>English</strong> by default for fast SteamHunters / Guides lookup, with one-click Chinese/Bilingual switch and pluggable Free / DeepL / OpenAI translators.</li>
+          <li>Achievement details open in <strong>English</strong> by default; switching to Chinese or Bilingual automatically uses official Chinese or seamlessly translates and caches missing entries (Microsoft Edge primary + Google / MyMemory fallback), with inline Copy & 🔎 Google Guide buttons beside each rarity badge.</li>
         </ul>
       </div>
       <div class="help-card">
@@ -2167,9 +2227,21 @@
 
     const logs = zh ? [
       {
+        ver: 'v1.2.0',
+        title: '全局 Pin 顶栏、自适应多列成就网格、Edge 极速自动翻译与智能未完成筛选',
+        latest: true,
+        items: [
+          '详情页顶部操作栏精简：将「🔄 刷新」内联至游戏标题右侧（带旋转反馈），移除顶部较少使用的「标记曾全成就」按钮。',
+          '游戏头卡右上角新增全局「📌 固定（Pin）」按钮：向下滚动长成就列表时顶部导航与游戏信息栏始终吸附，跨游戏全局持久化记忆。',
+          '成就列表升级为自适应多列网格（窄屏 1 列、桌面 2 列、宽屏 3 列，支持一键切换多列/单列）；未 100% 游戏点开默认直达「🔒 未完成」筛选，已全成就游戏默认停留在「全部成就」。',
+          '极简语言栏（English | 简体中文 | 中英双语）+ 切中文/双语无缝自动翻译 + 14px 极简旋转细圆环 Loading；免费翻译引擎升级为微软 Edge 官方批量首选 → Google GTX（6s 超时 + 熔断）→ MyMemory 兜底，自动补全旧缓存漏翻描述。',
+          '成就卡片精简排版：紧贴全球解锁率右侧提供轻巧的「复制」与「🔎」（Google 搜索攻略）内联按钮；设置页「界面显示语言」新增通用 🌐 地球语言图标。'
+        ]
+      },
+      {
         ver: 'v1.1.0',
         title: '统计年度总结、战绩长图导出、滚动记忆与断代代理自愈',
-        latest: true,
+        latest: false,
         items: [
           '全新「🗓️ 历年年度总结（My Year on Steam）」：按年查看解锁成就、全成就荣誉封面墙、1~12 月分布、最肝月份、最长连击天数、年度最稀有成就与时长 Top 5，并支持一键「📸 导出年度战绩图 PNG」。',
           '统计面板升级：新增「🏆 全成就荣誉时间线 / 🕒 最近解锁」切换、「💎 最稀有 / ⏱️ 历史时长 Top 15」展柜切换与「⚡ 补齐未缓存明细」批量拉取按钮。',
@@ -2189,9 +2261,21 @@
       }
     ] : [
       {
+        ver: 'v1.2.0',
+        title: 'Global Sticky Pin, Multi-Column Grid, Edge Auto-Translator & Smart Locked Filter',
+        latest: true,
+        items: [
+          'Moved Refresh right beside the game title with spin animation and removed the rarely used "Mark Previously 100%" button for a cleaner action bar.',
+          'Added a global sticky "📌 Pin" button at the top-right of the game hero card (remembered across all games).',
+          'Upgraded achievements to a responsive 1–3 column card grid with a grid/list toggle; incomplete games now open directly on "🔒 Locked" while 100% Perfect games open on "All".',
+          'Streamlined language bar to English | 简体中文 | Bilingual with automatic background translation + minimal 14px loading ring; upgraded built-in free translator to Microsoft Edge JSON batch primary -> Google GTX (6s timeout + circuit breaker) -> MyMemory fallback with partial-cache backfill.',
+          'Placed compact inline "Copy" and "🔎" (Google Guide Search) pills right beside each achievement rarity badge, and added a universal globe badge next to Interface Language in Settings.'
+        ]
+      },
+      {
         ver: 'v1.1.0',
         title: 'Yearly Recaps, PNG Poster Export, Scroll Memory & Dead-Proxy Auto-Fallback',
-        latest: true,
+        latest: false,
         items: [
           'Added "🗓️ My Year on Steam" Yearly Recaps per year: unlocked achievements, 100% trophy wall, 12-month mini chart, busiest month, longest streak, rarest unlock, Top 5 most played & one-click "📸 Export Recap PNG".',
           'Upgraded Stats dashboard with Perfect Completions / Recent Unlocks toggle, Rarest / Top 15 Most Played showcase & one-click "⚡ Cache Missing Details".',
@@ -2303,17 +2387,65 @@
     document.querySelectorAll('#langSegment .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-lang') === state.achLang);
     });
-    const flipBtn = $('quickFlipLangBtn');
-    flipBtn.textContent = state.achLang === 'en' ? t('detail.flipToZh') : t('detail.flipToEn');
-    updateTranslateButtonVisibility();
     if (state.activeGame) renderDetailHero();
   }
 
-  function updateTranslateButtonVisibility() {
-    const btn = $('translateMissingBtn');
-    const missingZh = state.activeAchievements.some((a) => !a.hasOfficialZh && !a.isMachineTranslatedZh);
-    const shouldShow = (state.achLang === 'zh' || state.achLang === 'both') && missingZh;
-    btn.classList.toggle('hidden', !shouldShow);
+  function hasAsciiLetters(s) {
+    if (!s) return false;
+    const m = String(s).match(/[A-Za-z]/g);
+    return !!(m && m.length >= 2);
+  }
+
+  function isUntranslatedText(en, zh) {
+    const cleanEn = String(en || '').replace(/\s+/g, ' ').trim();
+    if (!cleanEn || !hasAsciiLetters(cleanEn)) return false;
+    const cleanZh = String(zh || '').replace(/\s+/g, ' ').trim();
+    if (!cleanZh) return true;
+    return cleanEn.toLowerCase() === cleanZh.toLowerCase();
+  }
+
+  function achievementNeedsZhTranslation(a) {
+    if (!a || a.hasOfficialZh) return false;
+    if (!a.isMachineTranslatedZh) return true;
+    if (isUntranslatedText(a.descriptionEn, a.descriptionZh)) return true;
+    if (!a.nameZh && hasAsciiLetters(a.nameEn)) return true;
+    return false;
+  }
+
+  async function autoTranslateActiveGameIfNeeded() {
+    if (!state.activeGame) return;
+    if (state.achLang !== 'zh' && state.achLang !== 'both') return;
+    const reqAppId = state.activeGame.appId;
+    if (state.translatingAppId === reqAppId) return;
+    const missingItems = state.activeAchievements.filter(achievementNeedsZhTranslation);
+    if (missingItems.length === 0) return;
+    if (state.autoTranslatedApps.has(reqAppId)) return;
+
+    const badge = $('autoTranslatingBadge');
+    state.translatingAppId = reqAppId;
+    if (badge) badge.classList.remove('hidden');
+
+    try {
+      const res = await invokeHost('translateGameAchievements', { appId: reqAppId });
+      state.autoTranslatedApps.add(reqAppId);
+      if (!state.activeGame || state.activeGame.appId !== reqAppId) return;
+      if (Array.isArray(res.achievements)) {
+        state.activeAchievements = res.achievements;
+        renderAchievementsList();
+      }
+      if ((res.translatedCount || 0) > 0) {
+        showToast(t('toast.autoTranslated', { count: res.translatedCount }), 'success', 2600);
+      }
+    } catch (err) {
+      if (state.activeGame?.appId === reqAppId) {
+        showToast(t('toast.translateFail', { err: err.message }), 'error', 4500);
+      }
+    } finally {
+      if (state.translatingAppId === reqAppId) {
+        state.translatingAppId = 0;
+        if (badge) badge.classList.add('hidden');
+      }
+    }
   }
 
   function updateAchFilterPillsUi() {
@@ -2462,8 +2594,8 @@
         ? `<img class="ach-icon ${needsGrayFilter ? 'no-gray-src' : ''}" src="${esc(imgSrc)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`
         : `<div class="ach-icon-fallback">${a.isUnlocked ? '🏆' : '🔒'}</div>`;
 
-      const rarityCol = a.rarityPercentage > 0
-        ? `<div class="ach-rarity-col"><span class="ach-pct-badge ${isRare ? 'is-rare' : ''}" title="${esc(t('ach.rarityTitle'))}">${isRare ? '💎' : '📊'} ${a.rarityPercentage.toFixed(1)}%</span></div>`
+      const rarityBadge = a.rarityPercentage > 0
+        ? `<span class="ach-rarity-pill ${isRare ? 'is-rare' : ''}" title="${esc(t('ach.rarityTitle'))}">${isRare ? '💎' : '📊'} ${a.rarityPercentage.toFixed(1)}%</span>`
         : '';
 
       return `
@@ -2474,25 +2606,22 @@
           </div>
           <div class="ach-main">
             <div class="ach-header-row">
-              ${nameHtml}
-              ${secretBadge}
-              ${mtBadge}
+              <div class="ach-title-group">
+                ${nameHtml}
+                ${secretBadge}
+                ${mtBadge}
+              </div>
             </div>
             ${descHtml}
             <div class="ach-meta-row">
               <div class="ach-meta-left">
                 ${unlockTime}
-              </div>
-              <div class="ach-actions">
-                <button class="mini-btn" data-copy-en="${esc(a.nameEn)}" title="${esc(t('ach.copyEnTitle'))}">${esc(t('ach.copyEn'))}</button>
-                <button class="mini-btn" data-guide-sh="${esc(a.nameEn)}" title="${esc(t('ach.guideShTitle'))}">${esc(t('ach.guideSh'))}</button>
-                <button class="mini-btn" data-guide-steam="${esc(a.nameEn)}" title="${esc(t('ach.guideSteamTitle'))}">${esc(t('ach.guideSteam'))}</button>
-                <button class="mini-btn" data-guide-google="${esc(a.nameEn)}" title="${esc(t('ach.guideGoogleTitle'))}">${esc(t('ach.guideGoogle'))}</button>
-                <button class="mini-btn" data-guide-bili="${esc(a.nameZh || a.nameEn)}" title="${esc(t('ach.guideBiliTitle'))}">${esc(t('ach.guideBili'))}</button>
+                ${rarityBadge}
+                <button class="ach-inline-btn" data-copy-en="${esc(a.nameEn)}" title="${esc(t('ach.copyEnTitle'))}">${esc(t('ach.copyShort'))}</button>
+                <button class="ach-inline-btn ach-inline-icon" data-guide-google="${esc(a.nameEn)}" title="${esc(t('ach.guideGoogleTitle'))}">🔎</button>
               </div>
             </div>
           </div>
-          ${rarityCol}
         </article>
       `;
     }).join('');
@@ -3079,6 +3208,25 @@
       if (state.activeGame) openGameDetail(state.activeGame.appId, true);
     });
 
+    $('detailPinBtn')?.addEventListener('click', () => {
+      state.detailHeaderPinned = !state.detailHeaderPinned;
+      try { localStorage.setItem('sah_detail_header_pinned', state.detailHeaderPinned ? '1' : '0'); } catch {}
+      applyDetailPinUi();
+      showToast(state.detailHeaderPinned ? t('toast.pinEnabled') : t('toast.pinDisabled'), 'info', 2200);
+    });
+
+    $('achLayoutSwitch')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ach-layout]');
+      if (!btn) return;
+      state.achLayout = btn.getAttribute('data-ach-layout') === 'list' ? 'list' : 'grid';
+      try { localStorage.setItem('sah_ach_layout', state.achLayout); } catch {}
+      applyAchLayoutUi();
+    });
+
+    window.addEventListener('resize', () => {
+      if (state.detailHeaderPinned) syncTopbarHeightVar();
+    });
+
     $('detailWatchlistBtn').addEventListener('click', async () => {
       if (!state.activeGame) return;
       try {
@@ -3093,61 +3241,22 @@
       }
     });
 
-    $('detailMark100Btn').addEventListener('click', async () => {
-      if (!state.activeGame) return;
-      try {
-        const updated = await invokeHost('markPreviouslyCompleted', { appId: state.activeGame.appId });
-        state.activeGame = updated;
-        const idx = state.games.findIndex((g) => g.appId === updated.appId);
-        if (idx >= 0) state.games[idx] = updated;
-        renderDetailHero();
-        showToast(t('toast.marked100'), 'success');
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    });
-
-    // Bilingual Language Segment & One-Click Flip
+    // Language Segment (EN default; auto-translate missing Chinese on ZH / Bilingual)
     $('langSegment').addEventListener('click', (e) => {
       const btn = e.target.closest('.seg-btn');
       if (!btn) return;
       state.achLang = btn.getAttribute('data-lang') || 'en';
       updateLangButtonsUi();
       renderAchievementsList();
-    });
-
-    $('quickFlipLangBtn').addEventListener('click', () => {
-      state.achLang = state.achLang === 'en' ? 'zh' : 'en';
-      updateLangButtonsUi();
-      renderAchievementsList();
-    });
-
-    $('translateMissingBtn').addEventListener('click', async () => {
-      if (!state.activeGame || state.isTranslating) return;
-      state.isTranslating = true;
-      const btn = $('translateMissingBtn');
-      btn.disabled = true;
-      btn.textContent = t('detail.translatingBtn');
-      try {
-        const res = await invokeHost('translateGameAchievements', { appId: state.activeGame.appId });
-        if (Array.isArray(res.achievements)) {
-          state.activeAchievements = res.achievements;
-        }
-        updateTranslateButtonVisibility();
-        renderAchievementsList();
-        showToast(t('toast.translated', { count: res.translatedCount || 0 }), 'success');
-      } catch (err) {
-        showToast(t('toast.translateFail', { err: err.message }), 'error');
-      } finally {
-        state.isTranslating = false;
-        btn.disabled = false;
-        btn.textContent = t('detail.translateBtn');
+      if (state.achLang === 'zh' || state.achLang === 'both') {
+        autoTranslateActiveGameIfNeeded();
       }
     });
 
     $('achFilterPills').addEventListener('click', (e) => {
       const btn = e.target.closest('.pill');
       if (!btn) return;
+      state.achFilterUserTouched = true;
       state.achFilter = btn.getAttribute('data-ach-filter') || 'all';
       updateAchFilterPillsUi();
       renderAchievementsList();
@@ -3197,35 +3306,12 @@
         return;
       }
 
-      const shBtn = e.target.closest('[data-guide-sh]');
-      if (shBtn && state.activeGame) {
-        const achName = shBtn.getAttribute('data-guide-sh') || '';
-        invokeHost('openUrl', { url: `https://steamhunters.com/apps/${state.activeGame.appId}/achievements?q=${encodeURIComponent(achName)}` });
-        return;
-      }
-
-      const steamBtn = e.target.closest('[data-guide-steam]');
-      if (steamBtn && state.activeGame) {
-        const achName = steamBtn.getAttribute('data-guide-steam') || '';
-        invokeHost('openUrl', { url: `https://steamcommunity.com/app/${state.activeGame.appId}/guides/?searchText=${encodeURIComponent(achName)}` });
-        return;
-      }
-
       const gBtn = e.target.closest('[data-guide-google]');
       if (gBtn && state.activeGame) {
         const achName = gBtn.getAttribute('data-guide-google') || '';
         const gameName = state.activeGame.nameEn || state.activeGame.nameZh || '';
         const q = encodeURIComponent(`"${gameName}" "${achName}" steam achievement guide`);
         invokeHost('openUrl', { url: `https://www.google.com/search?q=${q}` });
-        return;
-      }
-
-      const biliBtn = e.target.closest('[data-guide-bili]');
-      if (biliBtn && state.activeGame) {
-        const achName = biliBtn.getAttribute('data-guide-bili') || '';
-        const gameName = state.activeGame.nameZh || state.activeGame.nameEn || '';
-        const q = encodeURIComponent(`${gameName} ${achName} 成就 攻略`);
-        invokeHost('openUrl', { url: `https://search.bilibili.com/all?keyword=${q}` });
       }
     });
 
