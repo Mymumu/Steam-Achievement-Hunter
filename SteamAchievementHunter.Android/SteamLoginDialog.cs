@@ -12,6 +12,8 @@ using Android.Util;
 using Android.Views;
 using Android.Widget;
 using SteamAchievementHunter.Services;
+using ClipboardManager = Android.Content.ClipboardManager;
+using OperationCanceledException = System.OperationCanceledException;
 
 namespace SteamAchievementHunter.Android;
 
@@ -20,7 +22,7 @@ namespace SteamAchievementHunter.Android;
 /// Supports:
 /// 1) Username + Password + Steam Guard (Mobile App 1-tap approval, 5-char Guard code, or Email code)
 /// 2) 1-tap Steam Mobile App approval via official BeginAuthSessionViaQR challenge URL
-/// No broken desktop WebView layout, clear real-time status & error feedback, and full soft-keyboard support.
+/// No broken desktop WebView layout, clear real-time status &amp; error feedback, and full soft-keyboard support.
 /// </summary>
 internal sealed class SteamLoginDialog : Dialog
 {
@@ -963,7 +965,7 @@ internal sealed class SteamLoginDialog : Dialog
                 try { await Task.Delay(TimeSpan.FromSeconds(_pollIntervalSec), ct); }
                 catch { return; }
             }
-        }, ct);
+        }, linked.Token);
     }
 
     private async Task<string?> ExchangeRefreshForAccessTokenAsync(string refreshToken, string steamId64, CancellationToken ct)
